@@ -235,3 +235,59 @@ test('long natural questions retain relevant lexical results when semantics is u
 	assert.equal(result.results[0].url, '/cfp#pick-a-conference');
 	assert(result.results[0].snippetParts.some((p) => p.matched));
 });
+
+test('phrases, document-wide exclusions and exclusive date bounds apply to both retrieval paths', () => {
+	const items = [
+		{ title: 'First', slug: 'first', date: '2023-12-31', content: 'Try learning in public today.' },
+		{
+			title: 'Second',
+			slug: 'second',
+			date: '2024-01-02',
+			content: 'Try learning in public today.\n\n## Footnotes\n\nThis mentions crypto.'
+		},
+		{ title: 'Third', slug: 'third', date: '2024-01-03', content: 'Learning in public works.' },
+		{
+			title: 'Loose',
+			slug: 'loose',
+			date: '2024-01-03',
+			content: 'Learning and teaching in public.'
+		}
+	];
+	const index = createSearchIndex(projectSearchCatalog(items), items);
+	const q = '"learning in public" -crypto';
+	const params = parseSearchParams(new URLSearchParams({ q, after: '2023', before: '2024-01-04' }));
+	for (const semantic of [null, index.passages.map((p) => ({ id: p.id, score: 1 }))]) {
+		const result = searchCatalog(index, params, semantic);
+		assert.deepEqual(
+			result.results.map((r) => r.slug),
+			['third']
+		);
+		assert(!JSON.stringify(result).includes('searchable'));
+	}
+	assert.equal(
+		searchCatalog(
+			index,
+			parseSearchParams(new URLSearchParams({ q: '-type:page -crypto', after: '2024-01-02' }))
+		).total,
+		2
+	);
+	assert.equal(search('cfp -type:talk').total, 1);
+	assert.equal(search('cfp -"better proposals"').total, 1);
+	for (const bad of [
+		'after:2025 before:2024',
+		'before:2025-02-29',
+		'"open quote',
+		'after:2024-13-01'
+	])
+		assert.throws(() => search(bad));
+});
+
+test('facet counts ignore their own choice, respect other filters and count each document once', () => {
+	const hits = search('cfp', { type: 'talk', tag: 'speaking', limit: '1' });
+	assert.deepEqual({ ...hits.counts.type }, { article: 1, talk: 1 });
+	assert.deepEqual({ ...hits.counts.year }, { 2021: 1 });
+	assert.deepEqual({ ...hits.counts.tag }, { speaking: 1 });
+	assert.equal(hits.counts.after['2020'], 1);
+	assert.equal(hits.counts.before['2022'], 1);
+	assert.equal(hits.counts.source['example.com'], 1);
+});

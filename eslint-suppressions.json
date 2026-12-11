@@ -377,11 +377,6 @@
 			"count": 1
 		}
 	},
-	"src/routes/api/search/+server.js": {
-		"no-unused-vars": {
-			"count": 2
-		}
-	},
 	"src/routes/ideas/+page.svelte": {
 		"svelte/no-navigation-without-resolve": {
 			"count": 1
@@ -425,7 +420,7 @@
 			"count": 4
 		},
 		"svelte/require-each-key": {
-			"count": 7
+			"count": 3
 		}
 	},
 	"src/routes/subscribe/+page.svelte": {

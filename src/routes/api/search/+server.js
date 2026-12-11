@@ -11,8 +11,14 @@ export async function GET({ url, fetch, platform }) {
 	}
 	try {
 		const result = await loadSiteSearch(fetch, platform, params);
+		const { years, tags, counts, ...suggestions } = result;
+		if (url.searchParams.get('facets') === '1') {
+			return json(
+				{ years, tags, counts, sources: Object.keys(result.sourceCounts) },
+				{ headers: { 'Cache-Control': 'no-store' } }
+			);
+		}
 		// Source counts are shared with the archive; larger year/topic vocabularies stay in the full view.
-		const { years, tags, ...suggestions } = result;
 		return json(suggestions, {
 			headers: {
 				'Cache-Control': 'no-store',

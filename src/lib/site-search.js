@@ -38,9 +38,3 @@ export function commonMatches(query, type = 'all') {
 			normalizeSearch(`${item.title} ${item.snippet}`).includes(q)
 	);
 }
-/** @param {string} q @param {string} [type] */
-export function searchUrl(q, type = 'all') {
-	const params = new URLSearchParams({ q });
-	if (type !== 'all') params.set('type', type);
-	return `/search?${params}`;
-}

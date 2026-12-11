@@ -29,9 +29,9 @@ export async function loadSiteSearch(fetch, platform, params) {
 	const started = performance.now();
 	const catalog = await loadSearchCatalog(fetch, platform);
 	const indexed = performance.now();
-	const semantic = await semanticMatches(catalog, dev ? undefined : platform, params.q);
+	const semantic = await semanticMatches(catalog, dev ? undefined : platform, params.terms.text);
 	const result = searchCatalog(catalog, params, semantic);
-	if (!dev && params.q) scheduleEmbeddingWarmup(catalog, platform);
+	if (!dev && params.terms.text) scheduleEmbeddingWarmup(catalog, platform);
 	return {
 		...result,
 		timing: {

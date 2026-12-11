@@ -1,3 +1,4 @@
+import { parseQuery } from '../src/lib/search-filters.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createSearchIndex, projectSearchCatalog } from '../src/lib/server/site-search.js';
@@ -7,7 +8,6 @@ import {
 	retrieveAssistantSources,
 	readAssistantQuestion,
 	handleAssistantSearch,
-	ASSISTANT_MODEL,
 	ASSISTANT_RESERVATION_MICROS
 } from '../src/lib/server/search-assistant.js';
 const base = 'https://swyx.io';
@@ -79,13 +79,13 @@ function setup(overrides = {}) {
 	return { env, options, calls, reservations };
 }
 test('retrieval uses public full passages and matching heading URLs with bounded UTF-8 context', () => {
-	const sources = retrieveAssistantSources(catalog, 'conference advice');
+	const sources = retrieveAssistantSources(catalog, parseQuery('conference advice'));
 	assert.equal(sources[0].title, 'CFP Advice');
 	assert.equal(sources[0].url, '/cfp-advice#pick-a-topic');
 	assert.match(sources[0].text, /intersection/);
 	assert(sources.every((s) => !s.url.includes('private')));
 	assert(sources.reduce((sum, s) => sum + new TextEncoder().encode(s.text).length, 0) <= 5000);
-	assert.deepEqual(retrieveAssistantSources(catalog, 'zzzzzzzzzzz'), []);
+	assert.deepEqual(retrieveAssistantSources(catalog, parseQuery('zzzzzzzzzzz')), []);
 });
 test('answer filter suppresses split reasoning and only emits known citation IDs', () => {
 	const filter = createAnswerFilter(2);
@@ -145,6 +145,8 @@ test('same-origin, availability, rate and budget gates stop before inference', a
 		if (condition === 'ip') req.headers.delete('cf-connecting-ip');
 		const response = await handleAssistantSearch(req, new URL(req.url), env, options);
 		assert.equal(response.status, condition === 'origin' ? 403 : condition === 'rate' ? 429 : 503);
+		if (condition === 'budget')
+			assert.match((await response.json()).error, /regular search still works/);
 		assert.equal(calls.length, 0);
 	}
 });
@@ -163,7 +165,7 @@ test('one reserved non-thinking model call streams normalized safe tokens and me
 	env.AI.run = async (...args) => {
 		calls.push(args);
 		const frame =
-			'data: {"choices":[{"delta":{"reasoning_content":"secret"}}]}\r\n\r\ndata: {"response":"<think>secret</think>Choose a topic ["}\n\ndata: {"choices":[{"delta":{"content":"1]. [80]"}}]}\n\ndata: [DONE]\n\n';
+			'data: {"choices":[{"delta":{"reasoning_content":"secret"}}]}\r\n\r\ndata: {"choices":[{"delta":{"content":"Choose a topic ["}}]}\n\ndata: {"choices":[{"delta":{"content":"1]. [80]"}}]}\n\ndata: [DONE]\n\n';
 		const bytes = new TextEncoder().encode(frame);
 		return new ReadableStream({
 			start(c) {
@@ -193,11 +195,17 @@ test('one reserved non-thinking model call streams normalized safe tokens and me
 	);
 	assert.equal(events.at(-1).data.status, 'complete');
 	assert.equal(calls.length, 1);
-	assert.equal(calls[0][0], ASSISTANT_MODEL);
-	assert.equal(calls[0][1].max_tokens, 450);
+	assert.equal(calls[0][0], '@cf/google/gemma-4-26b-a4b-it');
+	const input = calls[0][1];
+	assert.equal(input.stream, true);
+	assert.equal(input.max_completion_tokens, 450);
+	assert.equal(input.chat_template_kwargs.enable_thinking, false);
+	assert.equal(JSON.parse(input.messages[1].content).question, 'conference advice');
 	assert.equal(calls[0][2].gateway.id, 'swyx-shared');
-	assert.match(calls[0][1].messages[1].content, /\/no_think$/);
-	assert.equal(reservations[0][1], ASSISTANT_RESERVATION_MICROS);
+	assert.deepEqual(reservations, [
+		[env.READ_COUNTERS, ASSISTANT_RESERVATION_MICROS, 'search-assistant']
+	]);
+	assert(ASSISTANT_RESERVATION_MICROS > 9000 * 0.1 + input.max_completion_tokens * 0.3);
 });
 test('slow provider reaches deadline once and cancels late stream without retry', async () => {
 	const { env, options, calls, reservations } = setup();
@@ -272,7 +280,7 @@ test('answers use article prose rather than metadata-only talks and related-link
 	];
 	const sources = retrieveAssistantSources(
 		createSearchIndex(projectSearchCatalog(items), items),
-		'How should I learn in public?'
+		parseQuery('How should I learn in public?')
 	);
 	assert(sources.length);
 	assert(sources.every((s) => s.url === '/learn#practice'));
@@ -298,8 +306,59 @@ test('specific questions favor passages matching the complete query before parti
 	];
 	const sources = retrieveAssistantSources(
 		createSearchIndex(projectSearchCatalog(items), items),
-		'How do I pick a topic for my conference talk?'
+		parseQuery('How do I pick a topic for my conference talk?')
 	);
 	assert.equal(sources[0].url, '/cfp#pick-a-topic');
 	assert(sources.every((s) => s.title === 'CFP Advice'));
+});
+
+test('filtered answers use only eligible passages and never spend for excluded evidence', async () => {
+	const docs = [
+		{
+			title: 'One',
+			slug: 'one',
+			date: '2024-07-01',
+			tags: ['career'],
+			content: 'Write a small public note every day to learn by teaching a new topic.'
+		},
+		{
+			title: 'Two',
+			slug: 'two',
+			date: '2022-07-01',
+			tags: ['career'],
+			content: 'A public note may include unrelated material that must stay out of scope.'
+		}
+	];
+	const index = createSearchIndex(projectSearchCatalog(docs), docs);
+	for (const filters of [
+		'after:2023 before:2025 tag:career source:swyx.io',
+		'year:2024',
+		'-unrelated',
+		'-year:2022'
+	]) {
+		const { env, options, calls } = setup();
+		options.loadCatalog = async () => index;
+		const req = request('"public note" ' + filters);
+		const response = await handleAssistantSearch(req, new URL(req.url), env, options);
+		assert.match(await response.text(), /"status":"complete"/);
+		const prompt = JSON.parse(calls[0][1].messages[1].content);
+		assert.equal(prompt.question, 'public note');
+		assert.deepEqual(
+			prompt.excerpts.map((e) => e.title),
+			['One']
+		);
+	}
+	for (const filter of [
+		'type:podcast',
+		'source:example.com',
+		'before:2020',
+		'tag:unknown',
+		'-advice'
+	]) {
+		const { env, options, calls, reservations } = setup();
+		const req = request('conference advice ' + filter);
+		const response = await handleAssistantSearch(req, new URL(req.url), env, options);
+		assert.match(await response.text(), /"status":"empty"/);
+		assert.equal(calls.length + reservations.length, 0);
+	}
 });
