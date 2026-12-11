@@ -24,8 +24,15 @@ If you want to make a site based on this, see https://github.com/swyxio/swyxkit 
   `CONTENT_MANIFEST` KV namespace. GitHub is only queried to bootstrap an empty namespace or
   refresh it after a webhook, so ordinary cache misses do not depend on GitHub availability.
 - **Compact ideas list:** `/api/listContent.json` omits article bodies for the default `/ideas`,
-  RSS, and sitemap paths. Full-body search remains available through `/api/searchContent.json`,
-  which the browser downloads only after a reader uses the search box.
+  RSS, and sitemap paths. The command dialog and `/search` search the public catalog on the
+  server. The browser receives bounded excerpts through `/api/search`.
+- **Notebook search** shares syntax, validation and URL formatting in `src/lib/search-filters.ts`.
+  Try `"learn in public" type:article after:2017 -crypto` or `react -type:talk`. Date bounds
+  exclude the named year or ISO day. A quoted phrase must occur in a single indexed field.
+  A negative word or phrase anywhere in a document excludes the whole document.
+  `src/lib/server/search-matching.ts` applies these constraints to results and assistant evidence.
+  Autocomplete counts each document once with all other filters applied. The assistant uses
+  published article prose only and skips inference when no eligible passages remain.
 - **Instant publishing:** a GitHub Issues webhook hits `/api/revalidate`, which verifies the
   signature, refreshes the KV manifest, and rolls a KV-backed cache generation. Cache keys also
   include the Worker version, so both publishes and deploys bypass older edge entries.

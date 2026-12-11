@@ -133,3 +133,51 @@ test.describe('narrow touch search', () => {
 		await expect(page.locator('dialog .close')).toBeInViewport();
 	});
 });
+
+test('empty shortcuts, live counts and date operators work on both surfaces', async ({ page }) => {
+	const field = page.locator('#full-search');
+	await page.getByRole('button', { name: 'react type:podcast', exact: true }).click();
+	await expect(field).toBeFocused();
+	await expect(field).toHaveValue('react type:podcast');
+	await field.pressSequentially(' year:');
+	const choices = page.locator('#full-search-filters');
+	await expect(choices.locator('.count').first()).toBeVisible();
+	const counts = (await choices.locator('.count').allTextContents()).map(Number);
+	expect(counts[0]).toBeGreaterThan(0);
+	expect(counts).toEqual([...counts].sort((a, b) => b - a));
+	await field.fill('react type:podcast after:2018 before:2020');
+	await field.press('Enter');
+	await expect(page).toHaveURL(/after=2018&before=2020/);
+	await expect(page.locator('.complete-results li').first()).toContainText('2019');
+	await expect(page.getByRole('button', { name: /Ask a question/ })).toBeDisabled();
+	await page.locator('h1').click();
+	await page.keyboard.press('Control+k');
+	const dialog = page.locator('dialog.search-dialog');
+	await dialog.getByRole('button', { name: 'source:', exact: true }).click();
+	await expect(dialog.locator('input')).toBeFocused();
+	await expect(dialog.locator('.count').first()).toBeVisible();
+	await dialog.locator('input').fill('');
+	await dialog.getByRole('button', { name: '"learn in public"', exact: true }).click();
+	await expect(dialog.locator('input')).toHaveValue('"learn in public"');
+	await expect(dialog.locator('.search-result').first()).toBeVisible();
+});
+
+test('the assistant receives the whole filter expression and clears stale answers', async ({
+	page
+}) => {
+	const field = page.locator('#full-search');
+	await page.route('**/api/search/ask', (route) =>
+		route.fulfill({
+			contentType: 'text/event-stream',
+			body: 'event: token\ndata: {"text":"Evidence [1]"}\n\nevent: done\ndata: {"status":"complete"}\n\n'
+		})
+	);
+	const raw = '"learn in public" -crypto type:article after:2017';
+	await field.fill(raw);
+	const request = page.waitForRequest('**/api/search/ask');
+	await page.getByRole('button', { name: /Ask a question/ }).click();
+	expect((await request).postDataJSON()).toEqual({ q: raw });
+	await expect(page.getByText('Evidence [1]', { exact: true })).toBeVisible();
+	await page.locator('select[name=type]').selectOption('talk');
+	await expect(page.getByText('Evidence [1]', { exact: true })).toHaveCount(0);
+});

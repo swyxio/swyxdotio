@@ -1,7 +1,8 @@
-import { searchTerms } from '../search-terms.js';
-import { create, insert, search as bm25Search } from '@orama/orama';
+import { readQuery } from '../search-filters.ts';
+import { lexicalHits, constraints, applyFilters } from './search-matching.ts';
+import { create, insert } from '@orama/orama';
 import { publicContentUrl } from '../sitemap.js';
-import { COMMON_DESTINATIONS, SEARCH_TYPES, normalizeSearch } from '../site-search.js';
+import { COMMON_DESTINATIONS, normalizeSearch } from '../site-search.js';
 import { extractContentDescription } from '../content-description.js';
 import { searchPassages } from '../search-passages.js';
 import { createIdeasSearchSnippet } from '../ideas-search-snippet.js';
@@ -113,7 +114,7 @@ export function createSearchIndex(records, items = []) {
 			}
 		}
 	});
-	/** @type {{id:string,record:SearchResult,text:string,heading:string,anchor:string}[]} */
+	/** @type {{id:string,record:SearchResult,text:string,heading:string,anchor:string,searchable:string,metadata:boolean}[]} */
 	const passages = [];
 	for (const record of records) {
 		const item =
@@ -127,9 +128,20 @@ export function createSearchIndex(records, items = []) {
 					)
 				: null;
 		const body = item?.content ? searchPassages(item.content) : [];
-		for (const passage of [{ text: record.snippet, heading: '', anchor: '' }, ...body]) {
+		for (const [index, passage] of [
+			{ text: record.snippet, heading: '', anchor: '' },
+			...body
+		].entries()) {
 			const id = String(passages.length);
-			passages.push({ id, record, ...passage });
+			passages.push({
+				id,
+				record,
+				...passage,
+				metadata: index === 0,
+				searchable: normalizeSearch(
+					[record.title, ...record.tags, passage.heading, passage.text].join('\n')
+				)
+			});
 			insert(engine, {
 				id,
 				title: record.title,
@@ -153,19 +165,10 @@ export function cachedSearchIndex(records, items = []) {
 }
 /** @param {URLSearchParams} params */
 export function parseSearchParams(params) {
-	const q = (params.get('q') || '').trim();
-	const type = params.get('type') || 'all';
-	const year = params.get('year') || '';
-	const tag = params.get('tag') || '';
-	const source = (params.get('source') || '').toLowerCase();
+	const query = readQuery(params);
 	const categories = (params.get('categories') || '').toLowerCase().split(',').filter(Boolean);
 	const scope = params.get('scope') || 'all';
 	if (
-		q.length > 120 ||
-		!SEARCH_TYPES.some(([t]) => t === type) ||
-		(year && !/^\d{4}$/.test(year)) ||
-		tag.length > 80 ||
-		source.length > 100 ||
 		categories.length > 8 ||
 		categories.some((c) => !/^[a-z]+$/.test(c)) ||
 		!['all', 'content'].includes(scope)
@@ -182,7 +185,7 @@ export function parseSearchParams(params) {
 		limit > 100
 	)
 		throw new Error('Invalid search pagination');
-	return { q, type, year, tag: normalizeSearch(tag), source, categories, scope, page, limit };
+	return { ...query, categories, scope, page, limit };
 }
 /** @param {ReturnType<typeof createSearchIndex>} catalog @param {ReturnType<typeof parseSearchParams>} params */
 export function searchCatalog(
@@ -190,54 +193,20 @@ export function searchCatalog(
 	params,
 	semantic = /** @type {{id:string,score:number}[]|null} */ (null)
 ) {
-	const { q, type, year, tag, source, categories, scope, page, limit } = params;
-	const needle = normalizeSearch(q);
+	const { source, categories, scope, page, limit } = params;
+	const { terms: query, ...publicParams } = params;
+	const { text } = query;
+	const needle = normalizeSearch(text);
+	const allowed = constraints(catalog, query);
 	/** @param {SearchResult} r */
 	const selected = (r) =>
-		(type === 'all' || r.type === type) &&
-		(!year || r.year === year) &&
-		(!tag || r.tags.includes(tag)) &&
+		allowed.document(r) &&
 		(!categories.length || categories.includes(r.category || '')) &&
 		(scope !== 'content' || r.type !== 'page');
-	/** @type {Map<string, SearchResult & {score:number}>} */
+	/** @type {Map<string,{passage:typeof catalog.passages[number], score:number}>} */
 	const ranked = new Map();
 	if (needle) {
-		// This engine has no asynchronous plugins or hooks.
-		let found = /** @type {import('@orama/orama').Results<any>} */ (
-			bm25Search(catalog.engine, {
-				term: searchTerms(needle).join(' '),
-				properties: ['title', 'heading', 'body', 'topics', 'path'],
-				boost: { title: 10, heading: 4, topics: 3, body: 1, path: 1 },
-				tolerance: 0,
-				threshold: 0,
-				limit: catalog.passages.length
-			})
-		);
-		// Longer questions may span several sections and use words the author did
-		// not use. Preserve useful keyword results when semantic retrieval is late.
-		if (!found.hits.length && searchTerms(needle).length > 3)
-			found = /** @type {import('@orama/orama').Results<any>} */ (
-				bm25Search(catalog.engine, {
-					term: searchTerms(needle).join(' '),
-					properties: ['title', 'heading', 'body', 'topics', 'path'],
-					boost: { title: 10, heading: 4, topics: 3, body: 1, path: 1 },
-					tolerance: 0,
-					threshold: 1,
-					limit: catalog.passages.length
-				})
-			);
-
-		if (!found.hits.length && needle.length > 4 && searchTerms(needle).length <= 3)
-			found = /** @type {import('@orama/orama').Results<any>} */ (
-				bm25Search(catalog.engine, {
-					term: searchTerms(needle).join(' '),
-					properties: ['title', 'heading', 'body', 'topics', 'path'],
-					boost: { title: 10, heading: 4, topics: 3, body: 1, path: 1 },
-					tolerance: 2,
-					threshold: 0,
-					limit: catalog.passages.length
-				})
-			);
+		const found = lexicalHits(catalog, text);
 		// Reciprocal rank fusion makes BM25 and cosine ranks comparable. Count each
 		// article once per retrieval list so long articles cannot overwhelm the ranking.
 
@@ -245,13 +214,15 @@ export function searchCatalog(
 		const uniqueDocuments = (hits) => {
 			const seen = new Set();
 			return hits.filter((hit) => {
-				const id = catalog.passages[Number(hit.id)].record.id;
+				const passage = catalog.passages[Number(hit.id)];
+				if (!allowed.passage(passage)) return false;
+				const id = passage.record.id;
 				if (seen.has(id)) return false;
 				seen.add(id);
 				return true;
 			});
 		};
-		const lexical = uniqueDocuments(found.hits);
+		const lexical = uniqueDocuments(found);
 		const semanticUnique = uniqueDocuments(semantic || []);
 
 		const fused = new Map();
@@ -262,27 +233,22 @@ export function searchCatalog(
 			const id = catalog.passages[Number(h.id)].record.id;
 			fused.set(id, (fused.get(id) || 0) + 1 / (60 + i + 1));
 		});
-		const hits = semantic ? [...semanticUnique, ...lexical] : found.hits;
+		const hits = semantic ? [...semanticUnique, ...lexical] : lexical;
 		for (const hit of hits) {
 			const passage = catalog.passages[Number(hit.id)],
 				record = passage.record;
 			if (!selected(record) || ranked.has(record.id)) continue;
-			const snippetParts = createIdeasSearchSnippet(passage.text, q);
-			const url =
-				passage.anchor && record.url.startsWith('/')
-					? record.url.split('#')[0] + '#' + passage.anchor
-					: record.url;
-			ranked.set(record.id, {
-				...record,
-				url,
-				snippet: snippetParts.map((p) => p.text).join(''),
-				snippetParts,
-				section: passage.heading,
-				score: semantic ? fused.get(record.id) || 0 : hit.score
-			});
+			ranked.set(record.id, { passage, score: semantic ? fused.get(record.id) || 0 : hit.score });
 		}
 	}
-	let matches = needle ? [...ranked.values()] : catalog.records.filter(selected);
+	const years = [...new Set(catalog.records.map((r) => r.year).filter(Boolean))].sort().reverse();
+	const { results: matches, counts } = applyFilters(
+		needle
+			? [...ranked.values()].map((hit) => hit.passage.record)
+			: catalog.records.filter(selected),
+		params,
+		years
+	);
 	/** @param {SearchResult} r */
 	const rank = (r) => {
 		const title = normalizeSearch(r.title);
@@ -292,29 +258,45 @@ export function searchCatalog(
 		matches.sort(
 			(a, b) =>
 				rank(a) - rank(b) ||
-				('score' in b ? Number(b.score) : 0) - ('score' in a ? Number(a.score) : 0) ||
+				(ranked.get(b.id)?.score || 0) - (ranked.get(a.id)?.score || 0) ||
 				String(b.date || '').localeCompare(String(a.date || ''))
 		);
 	// Counts describe this query with all the other active filters applied.
 	const domains = [
 		...new Set(catalog.records.map((r) => r.source).filter((s) => typeof s === 'string'))
 	];
-	const sourceCounts = Object.fromEntries(
-		domains.map((s) => [s, matches.filter((r) => r.source === s).length])
-	);
+	const sourceCounts = Object.fromEntries(domains.map((s) => [s, counts.source[s] || 0]));
 	const sources = domains
 		.filter((s) => sourceCounts[s] || s === source)
 		.sort((a, b) => sourceCounts[b] - sourceCounts[a] || a.localeCompare(b));
-	matches = matches.filter((r) => !source || r.source === source);
+
 	return {
-		results: matches.slice((page - 1) * limit, page * limit),
+		results: matches.slice((page - 1) * limit, page * limit).map((record) => {
+			const hit = ranked.get(record.id);
+			if (!hit) return record;
+			const { passage, score } = hit;
+			const snippetParts = createIdeasSearchSnippet(passage.text, text);
+			const url =
+				passage.anchor && record.url.startsWith('/')
+					? record.url.split('#')[0] + '#' + passage.anchor
+					: record.url;
+			return {
+				...record,
+				url,
+				snippet: snippetParts.map((p) => p.text).join(''),
+				snippetParts,
+				section: passage.heading,
+				score
+			};
+		}),
 		total: matches.length,
-		years: [...new Set(catalog.records.map((r) => r.year).filter(Boolean))].sort().reverse(),
+		years,
+		counts,
 		tags: [...new Set(catalog.records.flatMap((r) => r.tags))].sort(),
 		sources,
 		sourceCounts,
 		mode: semantic ? 'hybrid' : 'bm25',
-		...params
+		...publicParams
 	};
 }
 

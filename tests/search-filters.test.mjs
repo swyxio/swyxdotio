@@ -65,3 +65,19 @@ test('edits affect only the active filter and completions preserve surrounding w
 	assert.equal(completions(parseQuery('one type:page'), 13, vocabulary), undefined);
 	assert.equal(completions(parseQuery('type:page ty'), 12, vocabulary), undefined);
 });
+
+test('ranked values prefer matching documents, preserving text and dates across links', () => {
+	const parsed = parseQuery('react type:podcast year:');
+	const menu = completions(parsed, parsed.raw.length, {
+		...vocabulary,
+		counts: { year: { 2019: 3, 2025: 0 } }
+	});
+	assert.deepEqual(menu.items, ['year:2019', 'year:2025']);
+	assert.deepEqual(menu.counts, [3, 0]);
+	const query = parseQuery('"in public" -crypto -type:talk after:2020 before:2026-01-01');
+	assert.equal(query.text, 'in public');
+	assert.equal(query.params.get('after'), '2020');
+	assert.equal(query.params.get('before'), '2026-01-01');
+	assert.equal(query.params.get('q'), '"in public" -crypto -type:talk');
+	assert.equal(parseQuery('C++ foo"bar"').q, 'C++ foo"bar"');
+});

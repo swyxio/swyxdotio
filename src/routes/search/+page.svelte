@@ -1,8 +1,16 @@
 <script lang="ts">
 	import { SEARCH_TYPES, COMMON_DESTINATIONS } from '$lib/site-search.js';
 	import { onMount } from 'svelte';
+	import SearchExamples from '../../components/SearchExamples.svelte';
 	import SearchInput from '../../components/SearchInput.svelte';
-	import { filterKeys, formatQuery, parseQuery, setFilter } from '$lib/search-filters';
+	import {
+		facets,
+		facetKeys,
+		formatQuery,
+		parseQuery,
+		queryParams,
+		setFilter
+	} from '$lib/search-filters';
 	import { beforeNavigate } from '$app/navigation';
 	import SearchAssistant from '../../components/SearchAssistant.svelte';
 	export let data: import('./$types').PageData;
@@ -31,8 +39,6 @@
 			`${domain} (${data.sourceCounts[domain || ''] || 0})`
 		])
 	};
-	const labels = { type: 'Content', year: 'Year', tag: 'Topic', source: 'Source' };
-	const defaults = { type: '', year: 'Any year', tag: 'Any topic', source: 'All sources' };
 	let currentData = data;
 	let navigationDraft: string | null = null;
 	beforeNavigate(() => {
@@ -45,14 +51,8 @@
 		navigationDraft = null;
 	}
 	function pageUrl(page: number) {
-		const params = new URLSearchParams({
-			q: data.q,
-			type: data.type,
-			year: data.year,
-			tag: data.tag,
-			source: data.source,
-			page: String(page)
-		});
+		const params = queryParams(data);
+		params.set('page', String(page));
 		return `/search?${params}`;
 	}
 </script>
@@ -78,18 +78,20 @@
 				edit={(value) => (query = value)}
 			/>
 			{#if enhanced}<input type="hidden" name="q" value={parsed.q} />{/if}
+			{#if filters.after}<input type="hidden" name="after" value={filters.after} />{/if}
+			{#if filters.before}<input type="hidden" name="before" value={filters.before} />{/if}
 			<button>Search</button>
 		</div>
 		<div class="facets">
-			{#each filterKeys as key (key)}
+			{#each facetKeys as key (key)}
 				<label
-					>{labels[key]}
+					>{facets[key].label}
 					<select
 						name={key}
 						value={filters[key]}
 						on:change={(event) => (query = setFilter(parsed, key, event.currentTarget.value))}
 					>
-						{#if key !== 'type'}<option value="">{defaults[key]}</option>{/if}
+						{#if key !== 'type'}<option value="">{facets[key].empty}</option>{/if}
 						{#each choices[key] as [value, label] (value)}
 							<option {value}>{label}</option>
 						{/each}
@@ -100,8 +102,9 @@
 				</label>
 			{/each}
 		</div>
+		{#if !query.trim()}<SearchExamples {input} />{/if}
 	</form>
-	<SearchAssistant query={parsed.q} />
+	<SearchAssistant query={parsed} />
 	{#if data.unavailable}
 		<p role="status">Search is temporarily unavailable. You can still open these common pages.</p>
 		<ul class="complete-results">

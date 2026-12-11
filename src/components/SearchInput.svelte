@@ -1,6 +1,12 @@
 <script lang="ts">
-	import { tick } from 'svelte';
-	import { completions, type ParsedQuery, type Vocabulary } from '$lib/search-filters';
+	import { tick, onDestroy } from 'svelte';
+	import {
+		completions,
+		maxInput,
+		suggestionContext,
+		type ParsedQuery,
+		type Vocabulary
+	} from '$lib/search-filters';
 
 	export let id: string;
 	export let query: ParsedQuery;
@@ -23,7 +29,44 @@
 	let caret = -1;
 	let active = 0;
 	let left = 0;
-	$: menu = composing || caret < 0 ? undefined : completions(query, caret, vocabulary);
+	let ranked: Vocabulary | undefined;
+	let pending = false,
+		failed = false;
+	let timer: ReturnType<typeof setTimeout>;
+	let request: AbortController | undefined;
+	function cancel() {
+		clearTimeout(timer);
+		request?.abort();
+	}
+	onDestroy(cancel);
+	function loadOptions(url: string) {
+		cancel();
+		ranked = undefined;
+		failed = false;
+		pending = !!url;
+		if (!url) return;
+		const controller = new AbortController();
+		request = controller;
+		timer = setTimeout(async () => {
+			try {
+				const response = await fetch(url, { signal: controller.signal });
+				if (!response.ok) throw new Error();
+				const options = await response.json();
+				if (controller.signal.aborted) return;
+				// A late count response must not move the option under the user's cursor.
+				if (active === 0) ranked = options;
+				if (!vocabulary)
+					vocabulary = { years: options.years, tags: options.tags, sources: options.sources };
+			} catch {
+				if (!controller.signal.aborted) failed = true;
+			} finally {
+				if (!controller.signal.aborted) pending = false;
+			}
+		}, 120);
+	}
+	$: context = composing ? '' : suggestionContext(query, caret);
+	$: loadOptions(context);
+	$: menu = composing || caret < 0 ? undefined : completions(query, caret, ranked || vocabulary);
 	$: listId = id + '-filters';
 	$: if (input) input.setCustomValidity(query.error);
 
@@ -132,7 +175,7 @@
 			change();
 		}}
 		type="search"
-		maxlength="360"
+		maxlength={maxInput}
 		role="combobox"
 		aria-label={onKey ? 'Search writing, talks, podcasts, and pages' : undefined}
 		aria-autocomplete="list"
@@ -141,9 +184,7 @@
 		aria-activedescendant={menu ? listId + '-' + active : resultId || undefined}
 		aria-invalid={!!query.error && !menu && !composing}
 		aria-describedby={query.error && !menu && !composing ? id + '-error' : undefined}
-		placeholder={onKey
-			? 'Search or filter by type:, year:, tag:, source:'
-			: 'Try react type:podcast year:2019'}
+		placeholder={onKey ? 'Search or add a filter…' : 'Try react type:podcast year:2019'}
 		autocomplete="off"
 		autocorrect="off"
 		autocapitalize="none"
@@ -164,17 +205,24 @@
 					role="option"
 					tabindex="-1"
 					id={listId + '-' + index}
-					aria-label={item}
+					aria-label={menu.counts ? item + ', ' + menu.counts[index] + ' results' : item}
 					aria-selected={index === active}
 					on:mousedown|preventDefault
 					on:click={() => choose(index)}
 				>
-					<span>{item}</span>{#if index === active}<kbd aria-hidden="true">Tab</kbd>{/if}
+					<span>{item}</span>
+					{#if menu.counts}<span class="count">{menu.counts[index]}</span>{/if}
+					<kbd aria-hidden="true" class:muted={index !== active}>Tab</kbd>
 				</button>
 			{/each}
 		</div>
 	{/if}
-	{#if query.error && !menu && !composing}
+	{#if failed}<div class="error" role="status">
+			Suggestions unavailable. You can still type a filter.
+		</div>{/if}
+	{#if pending && !menu && query.error}
+		<div class="error" role="status">Loading filters…</div>
+	{:else if query.error && !menu && !composing}
 		<div class="error" role="status" id={id + '-error'}>{query.error}</div>
 	{/if}
 </div>
@@ -252,6 +300,14 @@
 	button:hover {
 		color: var(--page-accent);
 		background: var(--page-accent-soft);
+	}
+	.count {
+		margin-left: auto;
+		font-variant-numeric: tabular-nums;
+		color: var(--page-muted);
+	}
+	.muted {
+		visibility: hidden;
 	}
 	kbd {
 		font: 400 11px var(--font-mono);

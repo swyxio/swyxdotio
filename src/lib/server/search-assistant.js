@@ -1,6 +1,5 @@
-import { search as bm25Search } from '@orama/orama';
-import { searchTerms } from '../search-terms.js';
-import { normalizeSearch } from '../site-search.js';
+import { parseQuery, maxInput } from '../search-filters.ts';
+import { lexicalHits, constraints, mismatches } from './search-matching.ts';
 import { AI_GATEWAY_ID } from './ai-budget.js';
 
 export const ASSISTANT_MODEL = '@cf/google/gemma-4-26b-a4b-it';
@@ -17,36 +16,23 @@ function truncate(text, maxBytes) {
 		value = value.slice(0, Math.floor(value.length * 0.9));
 	return value;
 }
-/** Public catalog already excludes private content. Keep one matching section per document. @param {ReturnType<import('./site-search.js').createSearchIndex>} catalog @param {string} q */
-export function retrieveAssistantSources(catalog, q) {
-	let found = /** @type {import('@orama/orama').Results<any>} */ (
-		bm25Search(catalog.engine, {
-			term: searchTerms(normalizeSearch(q)).join(' '),
-			properties: ['title', 'heading', 'body', 'topics', 'path'],
-			boost: { title: 10, heading: 4, topics: 3, body: 1, path: 1 },
-			threshold: 0,
-			tolerance: 0,
-			limit: catalog.passages.length
-		})
-	);
-	if (!found.hits.length)
-		found = /** @type {import('@orama/orama').Results<any>} */ (
-			bm25Search(catalog.engine, {
-				term: searchTerms(normalizeSearch(q)).join(' '),
-				properties: ['title', 'heading', 'body', 'topics', 'path'],
-				boost: { title: 10, heading: 4, topics: 3, body: 1, path: 1 },
-				threshold: 1,
-				tolerance: 0,
-				limit: catalog.passages.length
-			})
-		);
-	// Answers need published prose rather than podcast descriptions or link lists.
-	const metadata = new Set(
-		catalog.records.map((record) => catalog.passages.find((p) => p.record.id === record.id)?.id)
-	);
-	const eligible = found.hits
+/**
+ * @param {ReturnType<import('./site-search.js').createSearchIndex>} catalog
+ * @param {import('../search-filters.ts').ParsedQuery} query
+ */
+export function retrieveAssistantSources(catalog, query) {
+	const allowed = constraints(catalog, query);
+	const eligible = lexicalHits(catalog, query.text, true)
 		.map((hit) => catalog.passages[Number(hit.id)])
-		.filter((p) => p.record.type === 'article' && !metadata.has(p.id) && p.text.length >= 40);
+		.filter(
+			(p) =>
+				p.record.type === 'article' &&
+				!p.metadata &&
+				p.text.length >= 40 &&
+				allowed.document(p.record) &&
+				allowed.passage(p) &&
+				!mismatches(p.record, query.filters).length
+		);
 	const substantive = eligible.filter(
 		(p) => !/^(related links|references|further references|resources|links)$/i.test(p.heading)
 	);
@@ -61,7 +47,10 @@ export function retrieveAssistantSources(catalog, q) {
 		documents.set(passage.record.id, count + 1);
 		const sectionLead = catalog.passages.find(
 			(p) =>
-				p.record.id === passage.record.id && p.heading === passage.heading && !metadata.has(p.id)
+				p.record.id === passage.record.id &&
+				p.heading === passage.heading &&
+				!p.metadata &&
+				allowed.passage(p)
 		);
 		const context =
 			sectionLead && sectionLead.id !== passage.id
@@ -189,9 +178,10 @@ export async function readAssistantQuestion(request) {
 	}
 	const value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(body));
 	if (!value || typeof value.q !== 'string') throw new Error('question');
-	const q = value.q.trim();
-	if (!q || q.length > 120) throw new Error('question');
-	return q;
+	if (value.q.length > maxInput) throw new Error('question');
+	const query = parseQuery(value.q.trim());
+	if (!query.text || query.error) throw new Error('question');
+	return query;
 }
 /** @param {number} status @param {string} message */
 function failure(status, message) {
@@ -201,9 +191,9 @@ function failure(status, message) {
 export async function handleAssistantSearch(request, url, env, options) {
 	if (request.method !== 'POST' || request.headers.get('origin') !== url.origin)
 		return failure(403, 'Ask search requires a same-origin request');
-	let q;
+	let query;
 	try {
-		q = await readAssistantQuestion(request);
+		query = await readAssistantQuestion(request);
 	} catch {
 		return failure(400, 'Enter a question of up to 120 characters');
 	}
@@ -223,7 +213,7 @@ export async function handleAssistantSearch(request, url, env, options) {
 	}
 	let sources;
 	try {
-		sources = retrieveAssistantSources(await options.loadCatalog(), q);
+		sources = retrieveAssistantSources(await options.loadCatalog(), query);
 	} catch {
 		return failure(503, 'Search is temporarily unavailable');
 	}
@@ -294,7 +284,7 @@ export async function handleAssistantSearch(request, url, env, options) {
 					const output = await AI.run(
 						ASSISTANT_MODEL,
 						{
-							messages: assistantMessages(q, sources),
+							messages: assistantMessages(query.text, sources),
 							max_completion_tokens: 450,
 							chat_template_kwargs: { enable_thinking: false },
 							temperature: 0.7,

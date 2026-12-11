@@ -1,6 +1,10 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
-	export let query = '';
+	import type { ParsedQuery } from '$lib/search-filters';
+	export let query: ParsedQuery;
+	$: writing =
+		['all', 'article'].includes(query.filters.type) &&
+		!query.excludedFilters.some((f) => f.key === 'type' && f.value === 'article');
 	type Source = { id: number; title: string; url: string; section: string };
 	let answer = '',
 		sources: Source[] = [],
@@ -14,7 +18,7 @@
 		busy = false;
 	}
 	onDestroy(stop);
-	$: if (activeQuery && query.trim() !== activeQuery) {
+	$: if (activeQuery && query.raw.trim() !== activeQuery) {
 		stop();
 		answer = '';
 		sources = [];
@@ -25,7 +29,7 @@
 		stop();
 		const request = new AbortController();
 		controller = request;
-		activeQuery = query.trim();
+		activeQuery = query.raw.trim();
 		answer = '';
 		sources = [];
 		busy = true;
@@ -74,7 +78,7 @@
 							data.status === 'complete'
 								? 'Answer ready. Check the linked passages for context.'
 								: data.status === 'empty'
-									? 'No matching passages found. Try a more specific question.'
+									? 'No matching writing found. Try changing your filters or question.'
 									: data.status === 'timeout'
 										? 'The answer took too long. You can try again.'
 										: 'Answers are temporarily unavailable. The search results below still work.';
@@ -98,14 +102,18 @@
 	<div class="ask-row">
 		<div>
 			<h2>Ask the notebook</h2>
-			<p>A short answer from swyx’s writing, with sources.</p>
+			<p>
+				{writing
+					? 'Uses only writing that matches your filters, with sources.'
+					: 'Include Writing to ask a question. Recordings and pages have no article text.'}
+			</p>
 		</div>
 		{#if busy}<button
 				on:click={() => {
 					stop();
 					status = 'Stopped. You can ask again.';
 				}}>Stop</button
-			>{:else}<button disabled={!query.trim()} on:click={ask}
+			>{:else}<button disabled={!writing || !!query.error || !query.text.trim()} on:click={ask}
 				>{answer ? 'Ask again' : 'Ask a question'} <span aria-hidden="true">↗</span></button
 			>{/if}
 	</div>
@@ -114,7 +122,9 @@
 	{#if sources.length}<ol class="sources" aria-label="Answer sources">
 			{#each sources as source}<li>
 					<a href={source.url}
-						>[{source.id}] {source.title}{#if source.section}<span> · {source.section}</span>{/if}</a
+						>[{source.id}] {source.title}{#if source.section}<span>
+								· {source.section}</span
+							>{/if}</a
 					>
 				</li>{/each}
 		</ol>{/if}

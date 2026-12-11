@@ -3,6 +3,7 @@
 	import { goto } from '$app/navigation';
 	import { SEARCH_TYPES, COMMON_DESTINATIONS, commonMatches } from '$lib/site-search.js';
 	import type { SearchResult } from '$lib/site-search.js';
+	import SearchExamples from './SearchExamples.svelte';
 	import SearchInput from './SearchInput.svelte';
 	import { parseQuery, setFilter, type ParsedQuery, type Vocabulary } from '$lib/search-filters';
 	export let onClose: () => void;
@@ -11,22 +12,6 @@
 	let resultArea: HTMLDivElement;
 	let query = '';
 	let vocabulary: Vocabulary | undefined;
-	let fetching = false;
-	const facets = new AbortController();
-	let facetError = false;
-	async function loadVocabulary() {
-		fetching = true;
-		facetError = false;
-		try {
-			const response = await fetch('/api/search?facets=1&limit=1', { signal: facets.signal });
-			if (!response.ok) throw new Error();
-			vocabulary = await response.json();
-		} catch {
-			facetError = true;
-		} finally {
-			fetching = false;
-		}
-	}
 	let selected = 0;
 	let results: SearchResult[] = [];
 	let loading = false;
@@ -39,18 +24,6 @@
 	$: parsed = parseQuery(query, vocabulary);
 	$: type = parsed.filters.type;
 	$: url = '/search?' + parsed.params;
-	function edit(value: string) {
-		query = value;
-		if (!value) facetError = false;
-		if (
-			!vocabulary &&
-			!fetching &&
-			!facetError &&
-			!composing &&
-			/(?:^|\s)(year|source|tag):/i.test(value)
-		)
-			void loadVocabulary();
-	}
 	$: update(parsed, composing);
 	$: common = parsed.tokens.length ? [] : commonMatches(parsed.q, type);
 	$: catalogMatches =
@@ -146,7 +119,6 @@
 		dialog.showModal();
 		input.focus();
 		return () => {
-			facets.abort();
 			clearTimeout(timer);
 			revision++;
 			request?.abort();
@@ -171,9 +143,9 @@
 			id="site-search"
 			bind:input
 			query={parsed}
-			{vocabulary}
+			bind:vocabulary
 			bind:composing
-			{edit}
+			edit={(value) => (query = value)}
 			onKey={keys}
 			resultId={suggestions[selected] ? `site-search-option-${selected}` : ''}
 		/>
@@ -186,13 +158,10 @@
 			>{/each}
 	</div>
 	<div class="search-results" bind:this={resultArea}>
+		{#if !query.trim()}<SearchExamples {input} />{/if}
 		<p class="search-status" role="status">
 			{#if failed}
 				Search is temporarily unavailable. Showing common pages instead of catalog matches.
-			{:else if fetching}
-				Loading filters…
-			{:else if facetError && parsed.tokens.length}
-				Filter suggestions unavailable. You can still type a value.
 			{:else if parsed.error}
 				Edit the filter to continue.
 			{:else if loading}
