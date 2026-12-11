@@ -1,28 +1,46 @@
 <script lang="ts">
 	import { SEARCH_TYPES, COMMON_DESTINATIONS } from '$lib/site-search.js';
+	import { onMount } from 'svelte';
+	import SearchInput from '../../components/SearchInput.svelte';
+	import { filterKeys, formatQuery, parseQuery, setFilter } from '$lib/search-filters';
 	import { beforeNavigate } from '$app/navigation';
 	import SearchAssistant from '../../components/SearchAssistant.svelte';
 	export let data: import('./$types').PageData;
-	let query = data.q,
-		type = data.type,
-		year = data.year,
-		tag = data.tag,
-		source = data.source;
+	let input: HTMLInputElement;
+	let query = data.q;
+	let enhanced = false;
+	// Keep the native GET form usable before hydration. Once mounted the field
+	// and the selects edit a single query, submitted as ordinary URL parameters.
+	onMount(() => {
+		query = formatQuery({ ...data, q: input.value });
+		enhanced = true;
+	});
+	$: vocabulary = {
+		years: data.years,
+		tags: data.tags,
+		sources: [...new Set([...data.sources, ...Object.keys(data.sourceCounts)])]
+	};
+	$: parsed = parseQuery(query, vocabulary);
+	$: filters = enhanced ? parsed.filters : data;
+	$: choices = {
+		type: SEARCH_TYPES,
+		year: data.years.map((year) => [year, year]),
+		tag: data.tags.map((tag) => [tag, tag]),
+		source: data.sources.map((domain) => [
+			domain,
+			`${domain} (${data.sourceCounts[domain || ''] || 0})`
+		])
+	};
+	const labels = { type: 'Content', year: 'Year', tag: 'Topic', source: 'Source' };
+	const defaults = { type: '', year: 'Any year', tag: 'Any topic', source: 'All sources' };
 	let currentData = data;
 	let navigationDraft: string | null = null;
-	const draft = () => JSON.stringify([query, type, year, tag, source]);
 	beforeNavigate(() => {
-		navigationDraft = draft();
+		navigationDraft = query;
 	});
 	$: if (data !== currentData) {
 		// A completed earlier navigation must not overwrite a newer edit.
-		if (navigationDraft === null || draft() === navigationDraft) {
-			query = data.q;
-			type = data.type;
-			year = data.year;
-			tag = data.tag;
-			source = data.source;
-		}
+		if (navigationDraft === null || query === navigationDraft) query = formatQuery(data);
 		currentData = data;
 		navigationDraft = null;
 	}
@@ -51,54 +69,39 @@
 	<form action="/search" method="get" role="search">
 		<label class="query-label" for="full-search">Search swyx.io</label>
 		<div class="query-row">
-			<input
+			<SearchInput
 				id="full-search"
-				name="q"
-				bind:value={query}
-				type="search"
-				maxlength="120"
-				placeholder="What are you looking for?"
-				autocomplete="off"
-				autocorrect="off"
-				autocapitalize="none"
-				spellcheck="false"
-				enterkeyhint="search"
-			/><button>Search</button>
+				name={enhanced ? undefined : 'q'}
+				bind:input
+				query={parsed}
+				{vocabulary}
+				edit={(value) => (query = value)}
+			/>
+			{#if enhanced}<input type="hidden" name="q" value={parsed.q} />{/if}
+			<button>Search</button>
 		</div>
 		<div class="facets">
-			<label
-				>Content<select name="type" bind:value={type}
-					>{#each SEARCH_TYPES as [value, label]}<option {value}>{label}</option>{/each}</select
-				></label
-			>
-			<label
-				>Year<select name="year" bind:value={year}
-					><option value="">Any year</option>{#each data.years as year}<option value={year}
-							>{year}</option
-						>{/each}{#if data.year && !data.years.includes(data.year)}<option value={data.year}
-							>{data.year}</option
-						>{/if}</select
-				></label
-			>
-			<label
-				>Topic<select name="tag" bind:value={tag}
-					><option value="">Any topic</option>{#each data.tags as tag}<option value={tag}
-							>{tag}</option
-						>{/each}{#if data.tag && !data.tags.includes(data.tag)}<option value={data.tag}
-							>{data.tag}</option
-						>{/if}</select
-				></label
-			>
-			<label
-				>Source<select name="source" bind:value={source}
-					><option value="">All sources</option>{#each data.sources as domain}<option value={domain}
-							>{domain} ({data.sourceCounts[domain || ''] || 0})</option
-						>{/each}</select
-				></label
-			>
+			{#each filterKeys as key (key)}
+				<label
+					>{labels[key]}
+					<select
+						name={key}
+						value={filters[key]}
+						on:change={(event) => (query = setFilter(parsed, key, event.currentTarget.value))}
+					>
+						{#if key !== 'type'}<option value="">{defaults[key]}</option>{/if}
+						{#each choices[key] as [value, label] (value)}
+							<option {value}>{label}</option>
+						{/each}
+						{#if filters[key] && !choices[key].some(([value]) => value === filters[key])}
+							<option value={filters[key]}>{filters[key]}</option>
+						{/if}
+					</select>
+				</label>
+			{/each}
 		</div>
 	</form>
-	<SearchAssistant {query} />
+	<SearchAssistant query={parsed.q} />
 	{#if data.unavailable}
 		<p role="status">Search is temporarily unavailable. You can still open these common pages.</p>
 		<ul class="complete-results">
@@ -160,9 +163,9 @@
 	}
 	.query-row {
 		display: flex;
+		align-items: flex-start;
 		gap: 8px;
 	}
-	input,
 	select,
 	button {
 		font: 400 16px var(--font-body);
@@ -172,10 +175,6 @@
 		border-radius: 6px;
 		min-height: 48px;
 		padding: 8px 12px;
-	}
-	input {
-		flex: 1;
-		min-width: 0;
 	}
 	button {
 		color: var(--page-accent);

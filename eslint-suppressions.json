@@ -425,7 +425,7 @@
 			"count": 4
 		},
 		"svelte/require-each-key": {
-			"count": 7
+			"count": 3
 		}
 	},
 	"src/routes/subscribe/+page.svelte": {

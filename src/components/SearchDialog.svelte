@@ -1,14 +1,32 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
 	import { goto } from '$app/navigation';
-	import { SEARCH_TYPES, COMMON_DESTINATIONS, commonMatches, searchUrl } from '$lib/site-search.js';
+	import { SEARCH_TYPES, COMMON_DESTINATIONS, commonMatches } from '$lib/site-search.js';
 	import type { SearchResult } from '$lib/site-search.js';
+	import SearchInput from './SearchInput.svelte';
+	import { parseQuery, setFilter, type ParsedQuery, type Vocabulary } from '$lib/search-filters';
 	export let onClose: () => void;
 	let dialog: HTMLDialogElement;
 	let input: HTMLInputElement;
 	let resultArea: HTMLDivElement;
 	let query = '';
-	let type = 'all';
+	let vocabulary: Vocabulary | undefined;
+	let fetching = false;
+	const facets = new AbortController();
+	let facetError = false;
+	async function loadVocabulary() {
+		fetching = true;
+		facetError = false;
+		try {
+			const response = await fetch('/api/search?facets=1&limit=1', { signal: facets.signal });
+			if (!response.ok) throw new Error();
+			vocabulary = await response.json();
+		} catch {
+			facetError = true;
+		} finally {
+			fetching = false;
+		}
+	}
 	let selected = 0;
 	let results: SearchResult[] = [];
 	let loading = false;
@@ -18,15 +36,27 @@
 	let timer: ReturnType<typeof setTimeout>;
 	let request: AbortController | undefined;
 	let revision = 0;
-	$: common = commonMatches(query, type);
-	$: suggestions = failed
-		? COMMON_DESTINATIONS
-		: query.trim().length >= 2 && !loading
-			? results
-			: common;
-	$: catalogMatches = query.trim().length >= 2 && !loading && !failed;
-	function update(event?: Event) {
-		if (event?.currentTarget instanceof HTMLInputElement) query = event.currentTarget.value;
+	$: parsed = parseQuery(query, vocabulary);
+	$: type = parsed.filters.type;
+	$: url = '/search?' + parsed.params;
+	function edit(value: string) {
+		query = value;
+		if (!value) facetError = false;
+		if (
+			!vocabulary &&
+			!fetching &&
+			!facetError &&
+			!composing &&
+			/(?:^|\s)(year|source|tag):/i.test(value)
+		)
+			void loadVocabulary();
+	}
+	$: update(parsed, composing);
+	$: common = parsed.tokens.length ? [] : commonMatches(parsed.q, type);
+	$: catalogMatches =
+		!parsed.error && (parsed.tokens.length > 0 || parsed.q.length >= 2) && !loading && !failed;
+	$: suggestions = failed ? COMMON_DESTINATIONS : catalogMatches ? results : common;
+	function update(search: ParsedQuery, isComposing: boolean) {
 		clearTimeout(timer);
 		request?.abort();
 		revision++;
@@ -34,11 +64,11 @@
 		total = 0;
 		selected = 0;
 		failed = false;
-		loading = query.trim().length >= 2;
+		loading = !search.error && (search.tokens.length > 0 || search.q.length >= 2);
 		if (resultArea) resultArea.scrollTop = 0;
-		if (!loading || composing) return;
+		if (!loading || isComposing) return;
 		const version = revision;
-		const params = new URLSearchParams({ q: query, type, limit: '8' });
+		const params = search.params + '&limit=8';
 		timer = setTimeout(async () => {
 			request = new AbortController();
 			try {
@@ -62,8 +92,7 @@
 		}, 150);
 	}
 	function chooseType(next: string) {
-		type = next;
-		update();
+		query = setFilter(parsed, 'type', next) + (next === 'all' ? '' : ' ');
 		input.focus();
 	}
 	async function keys(event: KeyboardEvent) {
@@ -89,13 +118,17 @@
 				?.scrollIntoView({ block: 'nearest' });
 		} else if (event.key === 'Enter') {
 			event.preventDefault();
+			if (parsed.error) {
+				input.reportValidity();
+				return;
+			}
 			if (suggestions[selected]) {
 				// Use normal link navigation for both local pages and external recordings.
 				document.getElementById(`site-search-option-${selected}`)?.click();
 				return;
 			}
 			dialog.close();
-			await goto(searchUrl(query, type));
+			await goto(url);
 		}
 	}
 	function backdrop(event: MouseEvent) {
@@ -113,6 +146,7 @@
 		dialog.showModal();
 		input.focus();
 		return () => {
+			facets.abort();
 			clearTimeout(timer);
 			revision++;
 			request?.abort();
@@ -133,37 +167,15 @@
 	</div>
 	<div class="search-input-wrap">
 		<span aria-hidden="true">⌕</span>
-		<input
-			bind:this={input}
-			bind:value={query}
-			on:input={update}
-			on:keydown={keys}
-			on:compositionstart={() => {
-				composing = true;
-				clearTimeout(timer);
-				request?.abort();
-				revision++;
-			}}
-			on:compositionend={(event) => {
-				composing = false;
-				update(event);
-			}}
-			type="search"
-			maxlength="120"
-			role="combobox"
-			aria-label="Search writing, talks, podcasts, and pages"
-			aria-autocomplete="list"
-			aria-expanded="true"
-			aria-controls="site-search-options"
-			aria-activedescendant={suggestions.length && selected >= 0
-				? `site-search-option-${selected}`
-				: undefined}
-			placeholder="Ideas, talks, podcasts…"
-			autocomplete="off"
-			autocorrect="off"
-			autocapitalize="none"
-			spellcheck="false"
-			enterkeyhint="search"
+		<SearchInput
+			id="site-search"
+			bind:input
+			query={parsed}
+			{vocabulary}
+			bind:composing
+			{edit}
+			onKey={keys}
+			resultId={suggestions[selected] ? `site-search-option-${selected}` : ''}
 		/>
 	</div>
 	<div class="search-types" aria-label="Search content types">
@@ -175,13 +187,21 @@
 	</div>
 	<div class="search-results" bind:this={resultArea}>
 		<p class="search-status" role="status">
-			{loading
-				? 'Searching the catalog…'
-				: failed
-					? 'Search is temporarily unavailable. Showing common pages instead of catalog matches.'
-					: catalogMatches
-						? `${total} catalog ${total === 1 ? 'match' : 'matches'}`
-						: 'Common destinations'}
+			{#if failed}
+				Search is temporarily unavailable. Showing common pages instead of catalog matches.
+			{:else if fetching}
+				Loading filters…
+			{:else if facetError && parsed.tokens.length}
+				Filter suggestions unavailable. You can still type a value.
+			{:else if parsed.error}
+				Edit the filter to continue.
+			{:else if loading}
+				Searching the catalog…
+			{:else if catalogMatches}
+				{total} catalog {total === 1 ? 'match' : 'matches'}
+			{:else}
+				Common destinations
+			{/if}
 		</p>
 		<div
 			id="site-search-options"
@@ -214,15 +234,17 @@
 		{#if !loading && !failed && catalogMatches && !results.length}<p class="search-empty">
 				No matches. Try a broader phrase or another content type.
 			</p>{/if}
-		{#if !catalogMatches && !suggestions.length && !loading && !failed}<p class="search-empty">
+		{#if !parsed.error && !catalogMatches && !suggestions.length && !loading && !failed}<p
+				class="search-empty"
+			>
 				Type at least two characters to search this content type.
 			</p>{/if}
 	</div>
 	<div class="search-bottom">
 		<span class="keyboard-help">↑ ↓ to browse · Enter to open · Esc to close</span>
-		<a class="all-results" href={searchUrl(query, type)} on:click={() => dialog.close()}
-			>All results <span aria-hidden="true">→</span></a
-		>
+		{#if !parsed.error}<a class="all-results" href={url} on:click={() => dialog.close()}
+				>All results <span aria-hidden="true">→</span></a
+			>{/if}
 	</div>
 </dialog>
 
@@ -261,8 +283,7 @@
 		font: 600 22px/1.3 var(--font-display);
 		margin: 0;
 	}
-	button,
-	input {
+	button {
 		font-family: var(--font-body);
 	}
 	.close {
@@ -291,16 +312,12 @@
 		font-size: 26px;
 		color: var(--page-muted);
 	}
-	input {
-		width: 100%;
-		min-width: 0;
-		height: 48px;
-		padding: 0;
-		border: 0;
-		background: transparent;
-		color: var(--page-text);
-		font-size: 16px;
-		outline: none;
+	.search-dialog:has(:global(#site-search-filters)) {
+		min-height: min(400px, calc(100dvh - 48px));
+	}
+
+	.search-dialog:has(:global(#site-search-filters)) .search-status {
+		visibility: hidden;
 	}
 	.search-types {
 		display: flex;
