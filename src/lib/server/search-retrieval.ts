@@ -45,22 +45,14 @@ function phraseStart(question: string[], phrase: string[]) {
 	return question.findIndex((_, i) => phrase.every((word, j) => question[i + j] === word));
 }
 
-function mentionedArticles(records: SearchResult[], question: string[]) {
-	const matches = [];
-	for (const record of records) {
-		if (record.type !== 'article') continue;
-		const title = terms(record.title);
-		const start = phraseStart(question, title);
-		if (start >= 0) matches.push({ record, start, end: start + title.length });
-	}
-	// Prefer the longest title at a position. A shorter title inside it isn't a second subject.
-	matches.sort((a, b) => a.start - b.start || b.end - a.end);
-	const first = matches[0];
-	return first
-		? [first, matches.find((m) => m.start >= first.end)]
-				.filter((m) => m !== undefined)
-				.map((m) => m.record)
-		: [];
+// Cache only catalog data. A new index supplies new record identities.
+const titles = new WeakMap<SearchResult, string[]>();
+function titleTerms(record: SearchResult) {
+	const cached = titles.get(record);
+	if (cached) return cached;
+	const words = terms(record.title);
+	titles.set(record, words);
+	return words;
 }
 
 function comparisonParts(text: string) {
@@ -71,40 +63,25 @@ function comparisonParts(text: string) {
 	return comparison ? comparison.slice(1, 3) : [text];
 }
 
-// Check only the strongest candidate articles. A full body match can hide a
-// better heading in the same article, and a generic title may describe the question.
-function matchingSection(
-	catalog: Catalog,
-	hits: Passage[],
-	text: string,
-	allowed: ReturnType<typeof constraints>
-) {
-	const words = headingWords(text);
-	const checked = new Set<SearchResult>();
-	for (const { record } of hits) {
-		if (checked.has(record)) continue;
-		checked.add(record);
-		const section = catalog.byRecord
-			.get(record)
-			?.find(
-				(p) =>
-					p.heading &&
-					p.text.length >= 40 &&
-					phraseStart(words, headingWords(p.heading)) >= 0 &&
-					allowed.passage(p)
-			);
-		if (section) return section;
-		if (checked.size === maxSources) break;
-	}
-}
-
+// Prefer the longest non-overlapping titles, in reading order. When only one
+// title is known, a comparison can still name a second, unnamed subject.
 function subjects(catalog: Catalog, text: string) {
-	const titles = mentionedArticles(catalog.records, terms(text));
-	if (titles.length === 2) return titles.map((record) => ({ text: record.title, record }));
-	const parts = comparisonParts(text);
-	return parts.map((part) => ({
+	const question = terms(text);
+	const mentions = [];
+	for (const record of catalog.records) {
+		if (record.type !== 'article') continue;
+		const title = titleTerms(record);
+		const start = phraseStart(question, title);
+		if (start >= 0) mentions.push({ record, start, end: start + title.length });
+	}
+	mentions.sort((a, b) => a.start - b.start || b.end - a.end);
+	const first = mentions[0];
+	if (!first) return comparisonParts(text).map((text) => ({ text, record: undefined }));
+	const second = mentions.find((m) => m.start >= first.end);
+	if (second) return [first, second].map(({ record }) => ({ text: record.title, record }));
+	return comparisonParts(text).map((part) => ({
 		text: part,
-		record: titles.find((t) => phraseStart(terms(part), terms(t.title)) >= 0)
+		record: phraseStart(terms(part), titleTerms(first.record)) >= 0 ? first.record : undefined
 	}));
 }
 
@@ -120,23 +97,31 @@ function rankedPassages(catalog: Catalog, query: ParsedQuery) {
 		!mismatches(p.record, query.filters).length;
 	const groups = subjects(catalog, query.text);
 	const lists = groups.map(({ text, record }) => {
-		const found = lexicalHits(catalog, text, true)
+		// Only constrain a comparison side to its named article. A standalone
+		// question can have a better section match than a generic title.
+		const required = groups.length > 1 ? record : undefined;
+		const hits = lexicalHits(catalog, text, true)
 			.map((hit) => catalog.passages[Number(hit.id)])
-			.filter((p) => eligible(p) && (groups.length === 1 || !record || p.record === record));
-		const heading = matchingSection(catalog, found, text, allowed);
-		if (heading) return [heading, ...found];
-		if (!record || found[0]?.record === record) return found;
-		// Stemming can recognize a named essay even when the literal body search missed it.
-		const matches = found.filter((p) => p.record === record);
-		const preferred = matches.length
-			? matches
+			.filter((p) => (!required || p.record === required) && eligible(p));
+		const words = headingWords(text);
+		const candidates = new Set(hits.map((p) => p.record));
+		for (const candidate of [...candidates].slice(0, maxSources)) {
+			const heading = catalog.byRecord
+				.get(candidate)
+				?.find((p) => p.heading && phraseStart(words, headingWords(p.heading)) >= 0 && eligible(p));
+			if (heading) return [heading, ...hits];
+		}
+		if (!record || hits[0]?.record === record) return hits;
+		// A stemmed title can match even if the literal search missed its body.
+		const named = candidates.has(record)
+			? hits.filter((p) => p.record === record)
 			: (catalog.byRecord.get(record) ?? []).filter(eligible);
-		return [...preferred, ...found];
+		return [...named, ...hits];
 	});
-	// Give each side one slot before taking a second passage from either.
+
+	// Interleave the two rankings so one article can't consume both initial slots.
 	const ranked = new Set<Passage>();
-	const longest = Math.max(...lists.map((list) => list.length));
-	for (let i = 0; i < longest; i++) {
+	for (let i = 0; lists.some((list) => i < list.length); i++) {
 		for (const list of lists) if (list[i]) ranked.add(list[i]);
 	}
 	const substantive = [...ranked].filter((p) => !referenceHeading.test(p.heading));
