@@ -9,3 +9,5 @@ Upstream family pages: https://fonts.google.com/specimen/Cardo and https://fonts
 Distribution request: https://fonts.googleapis.com/css2?family=Cardo:ital,wght@0,400;0,700;1,400&family=Inter:wght@400..700&display=swap (Chrome user agent).
 
 `Cardo-OFL.txt` and `Inter-OFL.txt` are the upstream SIL Open Font License files from https://github.com/google/fonts/tree/main/ofl/cardo and https://github.com/google/fonts/tree/main/ofl/inter.
+
+The handwritten annotations use the Latin 500 WOFF2 from @fontsource/caveat (SIL OFL, see Caveat-OFL.txt). To reproduce the smaller web font, run `pyftsubset caveat-latin-500-normal.woff2 --flavor=woff2 --unicodes=U+0020-007E,U+00B7,U+2010-2026 --layout-features=kern --output-file=caveat-medium.woff2`.

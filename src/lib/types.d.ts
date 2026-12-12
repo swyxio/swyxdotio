@@ -2,6 +2,7 @@ export type ContentItem = {
 	type?: 'blog';
 	content?: string;
 	hasSections?: boolean;
+	passage?: import('./notebook-passage').Passage;
 	frontmatter?: Record<string, unknown>;
 	title: string;
 	subtitle?: string;

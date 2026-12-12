@@ -1,8 +1,8 @@
 <script>
 	import { onMount } from 'svelte';
 
-	/** @type {{ toc: import('@svelte-put/toc').Toc, hasSections: boolean }} */
-	let { toc, hasSections } = $props();
+	/** @type {{ toc: import('@svelte-put/toc').Toc, hasSections: boolean, startCollapsed?: boolean }} */
+	let { toc, hasSections, startCollapsed = false } = $props();
 	let isOpen = $state(false);
 	let items = $derived([...toc.items.values()]);
 	let activeId = $state('');
@@ -40,7 +40,7 @@
 	});
 
 	onMount(() => {
-		isOpen = window.matchMedia('(min-width: 1200px)').matches;
+		isOpen = !startCollapsed && window.matchMedia('(min-width: 1200px)').matches;
 		window.addEventListener('scroll', scheduleActiveUpdate, { passive: true });
 		window.addEventListener('resize', scheduleActiveUpdate);
 		return () => {
@@ -62,7 +62,7 @@
 </svelte:head>
 
 {#if hasSections}
-	<nav class="floating-toc" aria-label="Table of contents">
+	<nav class="floating-toc" class:annotated={startCollapsed} aria-label="Table of contents">
 		<button
 			class="toc-toggle"
 			aria-expanded={isOpen}
@@ -95,6 +95,9 @@
 		max-height: calc(100vh - min(9rem, 20vh) - 1rem);
 		padding: 0;
 		font: 0.8rem/1.5 var(--font-body);
+	}
+	.floating-toc.annotated {
+		background: var(--page-bg);
 	}
 	.toc-toggle {
 		display: flex;

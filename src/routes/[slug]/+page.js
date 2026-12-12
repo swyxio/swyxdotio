@@ -1,3 +1,5 @@
+import { featuredEssay } from '$lib/featured-essays';
+import { markPassage } from '$lib/notebook-passage';
 import { error } from '@sveltejs/kit';
 import { REPO_URL } from '$lib/siteConfig';
 import { isBlogSlug } from '$lib/slug';
@@ -36,8 +38,11 @@ export async function load({ params, fetch, setHeaders }) {
 		'cache-control': 'public, max-age=0, s-maxage=86400, stale-while-revalidate=604800'
 	});
 	const json = await pageData.json();
+	const essay = featuredEssay(slug);
+	if (essay && json.passage) json.content = markPassage(json.content, json.passage, essay.note);
 	return {
 		json,
+		essay,
 		neighbors: json.neighbors,
 		list,
 		slug,

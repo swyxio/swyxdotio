@@ -2,26 +2,39 @@
 	import { FEATURED_ESSAYS } from '$lib/featured-essays';
 </script>
 
-<section class="featured-section" aria-labelledby="featured-essays-heading">
+<section
+	class="featured-section"
+	class:notebook={!!$$slots.default}
+	aria-labelledby="featured-essays-heading"
+>
 	<div class="section-header">
 		<div>
-			<p class="eyebrow">A FEW PLACES TO START</p>
+			<p class="eyebrow">
+				{#if $$slots.default}Selected essays ／ 01–{FEATURED_ESSAYS.length}{:else}A FEW PLACES TO
+					START{/if}
+			</p>
 			<h2 id="featured-essays-heading">Things worth thinking about</h2>
 		</div>
 		<a href="/ideas?show=Essay">All essays <span aria-hidden="true">↗</span></a>
 	</div>
-	<div class="essay-shelf" role="region" aria-label="Featured essays; scroll horizontally for more">
-		{#each FEATURED_ESSAYS as essay, index (essay.href)}
-			<a class="essay-card" href={essay.href}>
-				<span class="essay-number" aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>
-				<span class="essay-category">{essay.category}</span>
-				<h3>{essay.title}</h3>
-				<p>{essay.description}</p>
-				<span class="essay-more">Read essay <span aria-hidden="true">↗</span></span>
-			</a>
-		{/each}
-	</div>
-	<p class="shelf-hint">Scroll for more <span aria-hidden="true">→</span></p>
+	<slot
+		><div
+			class="essay-shelf"
+			role="region"
+			aria-label="Featured essays; scroll horizontally for more"
+		>
+			{#each FEATURED_ESSAYS as essay, index (essay.href)}
+				<a class="essay-card" href={essay.href}>
+					<span class="essay-number" aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>
+					<span class="essay-category">{essay.category}</span>
+					<h3>{essay.title}</h3>
+					<p>{essay.description}</p>
+					<span class="essay-more">Read essay <span aria-hidden="true">↗</span></span>
+				</a>
+			{/each}
+		</div>
+		<p class="shelf-hint">Scroll for more <span aria-hidden="true">→</span></p>
+	</slot>
 </section>
 
 <style>
@@ -46,6 +59,14 @@
 		margin: 0;
 		font: 650 clamp(1.4rem, 2.4vw, 1.8rem)/1.2 var(--font-body);
 		letter-spacing: -0.025em;
+	}
+	.notebook .section-header h2 {
+		font: 600 clamp(2rem, 3.22vw, 3rem)/1.05 var(--font-display);
+		letter-spacing: -0.035em;
+		text-wrap: balance;
+	}
+	.notebook .section-header {
+		align-items: center;
 	}
 	.section-header > a {
 		flex-shrink: 0;

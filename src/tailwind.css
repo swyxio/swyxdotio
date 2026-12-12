@@ -12,7 +12,21 @@
 	font-display: optional;
 }
 
+@font-face {
+	font-family: 'Caveat';
+	src: url('/fonts/caveat-medium.woff2') format('woff2');
+	font-weight: 500;
+	font-display: swap;
+}
+
 :root {
+	--hand: 'Caveat', 'Bradley Hand', cursive;
+	--pen: #285778;
+	--pencil: #a6402c;
+	--marker: #f6cd5575;
+	--paper: #fffaf0;
+	--plaster: #c5ab76;
+	--shade: rgb(59 39 21 / 15%);
 	--font-body: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
 	--font-reading: 'Cardo', Georgia, 'Times New Roman', serif;
 	--font-display: 'Newsreader', Georgia, 'Times New Roman', serif;
@@ -46,6 +60,12 @@
 }
 
 .dark {
+	--pen: #99c5e4;
+	--pencil: #ef986e;
+	--marker: #d4a22a58;
+	--paper: #302e28;
+	--plaster: #a2895a;
+	--shade: #0005;
 	--page-bg: #111523;
 	--page-surface: #171b2a;
 	--page-section-bg: #1d2131;
