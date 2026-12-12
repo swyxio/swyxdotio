@@ -224,8 +224,9 @@ for (const width of [375, 1200]) {
 			'/essay#one'
 		);
 		expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+		if (width === 375) await page.getByRole('button', { name: /^Filters/ }).click();
 		await page.locator('select[name=type]').selectOption('talk');
-		await expect(panel.locator('details, .answer')).toHaveCount(0);
+		await expect(panel).toHaveCount(0);
 	});
 }
 
@@ -332,3 +333,62 @@ for (const provisional of [true, false]) {
 		await expect(panel.locator('.answer')).not.toContainText('**');
 	});
 }
+
+test('results keep a desktop filter column and compact, usable phone controls', async ({
+	page
+}) => {
+	await page.setViewportSize({ width: 1280, height: 900 });
+	await page.goto('/search?q=learning');
+	const rows = page.locator('.complete-results li');
+	const facets = page.locator('#search-facets');
+	const toggle = page.locator('button.toggle');
+	await expect(rows.nth(5)).toBeInViewport({ ratio: 1 });
+	await expect(toggle).toBeHidden();
+	const column = await facets.boundingBox();
+	const first = await rows.first().boundingBox();
+	if (!column || !first) throw new Error('Missing search column or first result');
+	expect(column.x + column.width).toBeLessThan(first.x);
+	await expect(page.locator('.complete-results mark').first()).toBeVisible();
+	await page.setViewportSize({ width: 390, height: 844 });
+	await expect(rows.nth(3)).toBeInViewport({ ratio: 1 });
+	await expect(facets).toBeHidden();
+	await toggle.click();
+	await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+	await page.locator('select[name=type]').selectOption('article');
+	await expect(toggle).toContainText('Filters (1)');
+	await page
+		.locator('#notebook-search')
+		.getByRole('button', { name: 'Search', exact: true })
+		.click();
+	await expect(page).toHaveURL(/q=learning&type=article/);
+	await expect(facets).toBeHidden();
+	await expect(rows.first()).toContainText('article');
+	await expect(page.locator('#full-search')).toHaveValue('learning type:article');
+	await expect(page.getByRole('button', { name: /Ask a question/ })).toBeEnabled();
+	expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+	await page.locator('.pagination a').last().click();
+	await expect(page).toHaveURL(/type=article.*page=2/);
+	await page.goBack();
+	await expect(page.locator('select[name=type]')).toHaveValue('article');
+});
+
+test('closing an answer returns focus to Ask without changing results', async ({ page }) => {
+	await page.route('**/api/search/ask', (route) =>
+		route.fulfill({
+			contentType: 'text/event-stream',
+			body: 'event: done\ndata: {"status":"empty"}\n\n'
+		})
+	);
+	await page.goto('/search?q=learning');
+	const ask = page.getByRole('button', { name: /Ask a question/ });
+	const results = page.locator('.complete-results');
+	const titles = await results.locator('a').allTextContents();
+	await ask.click();
+	await page
+		.getByRole('region', { name: 'Ask the notebook' })
+		.getByRole('button', { name: 'Close' })
+		.click();
+	await expect(ask).toBeFocused();
+	await expect(page.locator('.assistant')).toHaveCount(0);
+	expect(await results.locator('a').allTextContents()).toEqual(titles);
+});

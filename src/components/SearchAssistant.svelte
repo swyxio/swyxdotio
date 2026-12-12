@@ -1,16 +1,14 @@
 <script lang="ts">
 	import { citeAnswer, type AnswerPart, type AnswerSource } from '$lib/search-citations';
-	import { onDestroy } from 'svelte';
+	import { createEventDispatcher, onDestroy } from 'svelte';
 	import type { ParsedQuery } from '$lib/search-filters';
 	export let query: ParsedQuery;
-	$: writing =
-		['all', 'article'].includes(query.filters.type) &&
-		!query.excludedFilters.some((f) => f.key === 'type' && f.value === 'article');
+	export let busy = false;
+	const dispatch = createEventDispatcher<{ close: void }>();
 	let provisional = false,
 		answer = '',
 		sources: AnswerSource[] = [],
-		status = '',
-		busy = false;
+		status = '';
 	$: rendered = citeAnswer(answer, sources);
 	let controller: AbortController | undefined;
 	let activeQuery = '';
@@ -20,14 +18,15 @@
 		busy = false;
 	}
 	onDestroy(stop);
-	$: if (activeQuery && query.raw.trim() !== activeQuery) {
+	$: if (activeQuery && query.raw.trim() !== activeQuery) reset();
+	function reset() {
 		stop();
 		answer = '';
 		sources = [];
 		status = '';
 		activeQuery = '';
 	}
-	async function ask() {
+	export async function ask() {
 		stop();
 		const request = new AbortController();
 		controller = request;
@@ -114,59 +113,57 @@
 			>{/if}{/each}
 {/snippet}
 
-<section class="assistant" aria-label="Ask the notebook" aria-busy={busy}>
-	<div class="ask-row">
-		<div>
+{#if status}
+	<section class="assistant" aria-label="Ask the notebook" aria-busy={busy}>
+		<div class="ask-row">
 			<h2>Ask the notebook</h2>
-			<p>
-				{writing
-					? 'Uses only writing that matches your filters, with sources.'
-					: 'Include Writing to ask a question. Recordings and pages have no article text.'}
-			</p>
+			{#if busy}<button
+					on:click={() => {
+						stop();
+						status = 'Stopped. You can ask again.';
+					}}>Stop</button
+				>{:else}<button
+					on:click={() => {
+						reset();
+						dispatch('close');
+					}}>Close</button
+				>{/if}
 		</div>
-		{#if busy}<button
-				on:click={() => {
-					stop();
-					status = 'Stopped. You can ask again.';
-				}}>Stop</button
-			>{:else}<button disabled={!writing || !!query.error || !query.text.trim()} on:click={ask}
-				>{answer ? 'Ask again' : 'Ask a question'} <span aria-hidden="true">↗</span></button
-			>{/if}
-	</div>
-	{#if status}<p class="status" role="status">{status}</p>{/if}
-	{#if answer}
-		<div class="answer">
-			{@render formatted(rendered.parts)}
-		</div>
-	{/if}
-	{#if rendered.citations.length}
-		<ol class="sources" aria-label="Matching passages">
-			{#each rendered.citations as source (source.url)}
-				<li>
-					<details open>
-						<summary>
-							<span class="number">{provisional ? 'Keyword match' : `[${source.number}]`}</span>
-							{source.label}
-						</summary>
-						{#each source.previews as preview (preview)}
-							<p>{preview}</p>
-						{/each}
-						<a
-							href={source.url}
-							target="_blank"
-							rel="external noopener"
-							aria-label={'Read ' + source.label}>Read passage ↗</a
-						>
-					</details>
-				</li>
-			{/each}
-		</ol>
-	{/if}
-</section>
+		<p class="status" role="status">{status}</p>
+		{#if answer}
+			<div class="answer">
+				{@render formatted(rendered.parts)}
+			</div>
+		{/if}
+		{#if rendered.citations.length}
+			<ol class="sources" aria-label="Matching passages">
+				{#each rendered.citations as source (source.url)}
+					<li>
+						<details open>
+							<summary>
+								<span class="number">{provisional ? 'Keyword match' : `[${source.number}]`}</span>
+								{source.label}
+							</summary>
+							{#each source.previews as preview (preview)}
+								<p>{preview}</p>
+							{/each}
+							<a
+								href={source.url}
+								target="_blank"
+								rel="external noopener"
+								aria-label={'Read ' + source.label}>Read passage ↗</a
+							>
+						</details>
+					</li>
+				{/each}
+			</ol>
+		{/if}
+	</section>
+{/if}
 
 <style>
 	.assistant {
-		margin-top: 24px;
+		margin-top: 14px;
 		padding: 20px;
 		border: 1px solid var(--page-border);
 		border-radius: 12px;
@@ -296,8 +293,7 @@
 	}
 	@media (max-width: 520px) {
 		.ask-row {
-			align-items: flex-start;
-			flex-direction: column;
+			align-items: center;
 			gap: 12px;
 		}
 		.assistant {
