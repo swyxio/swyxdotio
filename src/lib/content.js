@@ -10,7 +10,8 @@ import {
 } from './siteConfig';
 import slugify from 'slugify';
 import { renderMarkdown } from './markdown';
-import { hasArticleSections } from './article-toc.js';
+import { articleFeatures } from './article-toc.js';
+import { featuredEssay } from './featured-essays.js';
 import { extractContentDescription } from './content-description.js';
 import { isBlogSlug, normalizeBlogSlug } from './slug';
 import {
@@ -323,7 +324,7 @@ export async function getContent(providedFetch, slug, contentManifest, options) 
 		return {
 			...blogpost,
 			content,
-			hasSections: hasArticleSections(content),
+			...articleFeatures(content, featuredEssay(slug)?.quote),
 			neighbors: articleNeighbors(allBlogposts, slug)
 		};
 	} else {

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
 
-import { FEATURED_ESSAYS } from '../src/lib/featured-essays.js';
+import { FEATURED_ESSAYS, thumbnail } from '../src/lib/featured-essays.js';
 
 test('the featured shelf contains a substantial, uniquely linked essay collection', () => {
 	assert.ok(FEATURED_ESSAYS.length >= 8);
@@ -49,4 +49,26 @@ test('the homepage project links use real brand assets instead of decorative sym
 	}
 	assert.doesNotMatch(homepage, /project-orbit/);
 	assert.match(homepage, /\.project-logo\s*\{[^}]*background: transparent;/);
+});
+
+test('all featured essays have a passage and small phone artwork', () => {
+	let bytes = 0;
+	for (const essay of FEATURED_ESSAYS) {
+		assert.ok(essay.quote && essay.note, essay.title);
+		const image = fs.readFileSync(
+			new URL('../static' + thumbnail(essay.illustration), import.meta.url)
+		);
+		assert.equal(image.toString('ascii', 8, 12), 'WEBP', essay.title);
+		bytes += image.length;
+	}
+	const cityBytes = fs.statSync(
+		new URL('../static/assets/personal/two-cities-small.webp', import.meta.url)
+	).size;
+	const original = fs.statSync(
+		new URL('../static/assets/personal/two-cities.webp', import.meta.url)
+	).size;
+	assert.ok(
+		bytes + cityBytes < original,
+		'The complete mobile index and postcard should cost less than the original skyline'
+	);
 });

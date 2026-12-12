@@ -4,11 +4,22 @@
 	import FeaturedSpeaking from '../components/FeaturedSpeaking.svelte';
 	import BookLaunchCallout from '../components/BookLaunchCallout.svelte';
 	import SocialMeta from '../components/SocialMeta.svelte';
+	import NotebookPostcard from '../components/NotebookPostcard.svelte';
+	import { FEATURED_ESSAYS } from '$lib/featured-essays';
+	import NotebookIndex from '../components/NotebookIndex.svelte';
+	import NotebookLetters from '../components/NotebookLetters.svelte';
 	import FeaturedEssayShelf from '../components/FeaturedEssayShelf.svelte';
 	import { SITE_URL } from '$lib/siteConfig';
 	import { getPageSocialMeta } from '$lib/social-meta';
 
 	const social = getPageSocialMeta('home');
+	let selection = FEATURED_ESSAYS[0].href;
+
+	/** @type {import('./$types').Snapshot<string>} */
+	export const snapshot = {
+		capture: () => selection,
+		restore: (href) => (selection = href)
+	};
 
 	/** @type {import('./$types').PageData} */
 	export let data;
@@ -34,7 +45,27 @@
 		<section class="home-hero" aria-labelledby="me">
 			<div class="hero-copy">
 				<p class="eyebrow">A NOTEBOOK BY SHAWN WANG</p>
-				<h1 id="me">Hey, I’m <span>swyx.</span></h1>
+				<h1 id="me">
+					Hey, I’m <span
+						>swyx.<svg
+							aria-hidden="true"
+							viewBox="0 0 165 24"
+							fill="none"
+							stroke="currentColor"
+							stroke-linecap="round"
+							stroke-width="2.5"
+							class="scrawl"><path d="M3 13C40 6 107 2 160 9M17 19C45 12 108 7 136 12" /></svg
+						><svg
+							aria-hidden="true"
+							viewBox="0 0 52 47"
+							fill="none"
+							stroke="currentColor"
+							stroke-linecap="round"
+							stroke-width="3"
+							class="rays"><path d="M4 20 9 5m7 20Q29 10 35 7M23 36q16-5 25-4" /></svg
+						></span
+					>
+				</h1>
 				<p class="hero-lead">
 					I write about technology, markets, and networks. Building in public at the frontier of AI.
 				</p>
@@ -49,23 +80,10 @@
 					><a href="/cognition">Cognition <span aria-hidden="true">↗</span></a>
 				</div>
 			</div>
-			<div class="hero-art">
-				<img
-					src="/assets/personal/two-cities.webp"
-					alt=""
-					width="1100"
-					height="402"
-					fetchpriority="high"
-				/>
-				<p>
-					<span>San Francisco</span><span class="route-line" aria-hidden="true"
-						>✦ · · · · · · · · · ✦</span
-					><span>Singapore</span>
-				</p>
-			</div>
+			<NotebookPostcard />
 		</section>
 
-		<FeaturedEssayShelf />
+		<FeaturedEssayShelf><NotebookIndex bind:selection /></FeaturedEssayShelf>
 
 		<div class="personal-grid">
 			<section class="projects-section" aria-labelledby="projects-heading">
@@ -157,6 +175,7 @@
 			</section>
 			<Newsletter compact />
 		</div>
+		<NotebookLetters />
 		<p class="closing-note">
 			<span>The universe is expanding. So, apparently, is the reading list.</span><a
 				href="/rss.xml"
@@ -210,14 +229,24 @@
 	}
 	.literary-home {
 		--site-max-width: 1160px;
-		padding-top: 2.4rem;
+		position: relative;
+		padding-top: 1.5rem;
+	}
+	.literary-home::before {
+		content: '';
+		position: absolute;
+		pointer-events: none;
+		inset: 0 auto 0 -31px;
+		width: 1px;
+		background: color-mix(in srgb, var(--page-link) 29%, transparent);
+		box-shadow: -4px 0 color-mix(in srgb, var(--page-link) 14%, transparent);
 	}
 	.home-hero {
 		display: grid;
-		grid-template-columns: minmax(0, 1fr) minmax(19rem, 0.9fr);
-		gap: 2.5rem;
+		grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr);
+		gap: clamp(28px, 5vw, 82px);
 		align-items: center;
-		padding: 2.2rem 0 2.8rem;
+		padding: clamp(26px, 4.3vh, 48px) 0 clamp(54px, 8.1vh, 91px);
 		border-bottom: 1px solid var(--page-border);
 	}
 	.eyebrow {
@@ -227,21 +256,54 @@
 		letter-spacing: 0.1em;
 	}
 	.home-hero h1 {
-		margin: 0 0 1.1rem;
-		font: 700 clamp(2.5rem, 4vw, 3.8rem)/1.05 var(--font-body);
-		letter-spacing: -0.05em;
+		font: 600 clamp(60px, 5.8vw, 84px)/1.05 var(--font-display);
+		letter-spacing: -0.045em;
+		margin: 18px 0 20px;
 	}
 	.home-hero h1 span {
-		color: var(--page-link);
+		position: relative;
+		display: inline-block;
+		color: var(--pencil);
+	}
+	.scrawl,
+	.rays {
+		position: absolute;
+		pointer-events: none;
+	}
+	.scrawl {
+		width: 108%;
+		left: -3%;
+		bottom: -5%;
+		transform: rotate(-2deg);
+	}
+	.rays {
+		width: 24%;
+		left: 100%;
+		top: -9%;
+		transform: rotate(-6deg);
 	}
 	.hero-lead {
-		max-width: 33rem;
+		font-size: clamp(18px, 1.54vw, 21px);
+		line-height: 1.52;
+		max-width: 30rem;
+		letter-spacing: -0.016em;
+		text-wrap: pretty;
 		margin: 0 0 0.7rem;
-		font-size: 1.2rem;
-		line-height: 1.65;
+	}
+	.hero-detail a {
+		color: var(--page-text);
+		text-decoration: none;
+		background: linear-gradient(176deg, transparent 30%, var(--marker) 32% 90%, transparent 91%);
+		padding-inline: 2px;
+		box-decoration-break: clone;
+		-webkit-box-decoration-break: clone;
+	}
+	.hero-detail a:hover {
+		text-decoration: underline;
+		text-underline-offset: 4px;
 	}
 	.hero-detail {
-		max-width: 32rem;
+		max-width: 28.2rem;
 		margin: 0;
 		color: var(--page-muted);
 		font-size: 1rem;
@@ -262,32 +324,6 @@
 	.hero-links a:hover,
 	.personal-note a:hover {
 		text-decoration: underline;
-	}
-	.hero-art {
-		align-self: center;
-	}
-	.hero-art img {
-		display: block;
-		width: 100%;
-		height: auto;
-		background: transparent;
-	}
-	.hero-art p {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 0.4rem;
-		margin: 0.2rem 0 0;
-		color: var(--page-muted);
-		font: 600 0.72rem/1.4 var(--font-body);
-		letter-spacing: 0.03em;
-	}
-	.route-line {
-		flex: 1;
-		overflow: hidden;
-		color: var(--page-gold);
-		text-align: center;
-		white-space: nowrap;
 	}
 	.personal-grid {
 		display: grid;
@@ -472,10 +508,10 @@
 	.more-recent {
 		margin-top: 2rem;
 	}
-	@media (max-width: 800px) {
+	@media (max-width: 870px) {
 		.home-hero {
-			grid-template-columns: 1fr 0.8fr;
-			gap: 1rem;
+			grid-template-columns: 1fr;
+			gap: 2.5rem;
 		}
 		.reading-desk {
 			grid-template-columns: 1fr 1fr;
@@ -492,12 +528,11 @@
 			padding-top: 1rem;
 		}
 		.home-hero {
-			grid-template-columns: 1fr;
-			gap: 1rem;
-			padding: 1.4rem 0 1.8rem;
+			padding: 1rem 0 3.75rem;
 		}
 		.home-hero h1 {
-			font-size: 2.6rem;
+			font-size: clamp(2.55rem, 12.3vw, 3.75rem);
+			margin: 12px 0 16px;
 		}
 		.hero-lead {
 			font-size: 1.08rem;
@@ -506,9 +541,9 @@
 		.hero-detail {
 			font-size: 0.96rem;
 		}
-		.hero-art {
-			width: min(100%, 24rem);
-			margin: 0.4rem auto 0;
+		.hero-links {
+			gap: 0.5rem 1rem;
+			font-size: clamp(0.8rem, 3.5vw, 0.9rem);
 		}
 		.personal-grid,
 		.reading-desk,

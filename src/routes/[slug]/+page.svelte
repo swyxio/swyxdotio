@@ -60,7 +60,13 @@
 
 {#key data.slug}<ArticleIndex {data} />{/key}
 <noscript><div class="article-index-fallback"><a href="/ideas">← All writing</a></div></noscript>
-<TableOfContents {toc} hasSections={json.hasSections || isCodingCareerLaunch} />
+{#key data.slug}
+	<TableOfContents
+		{toc}
+		hasSections={json.hasSections || isCodingCareerLaunch}
+		startCollapsed={!!json.passage}
+	/>
+{/key}
 
 {#key data.slug}
 	<article
@@ -70,12 +76,20 @@
 	>
 		<header class="article-header">
 			{#if data.slug === 'america250'}<AmericaEssayArt />{/if}
-			<h1>{json.title}</h1>
+			{#if data.essay}
+				<img class="essay-art" src={data.essay.illustration} alt="" width="152" height="152" />
+			{/if}
+			<h1 class:illustrated={data.essay}>{json.title}</h1>
 			{#if json.subtitle}
 				<p class="article-deck">{json.subtitle}</p>
 			{/if}
 			<div class="article-byline">
 				<span>by <a href="/about">swyx</a></span>
+				{#if data.essay && json.passage}
+					<a class="find-line" href="#notebook-note"
+						><span aria-hidden="true">✧</span> Find the marked line</a
+					>
+				{/if}
 				{#if isCodingCareerLaunch}
 					<a href="https://learninpublic.org/" rel="external"> Open Sourced August 18, 2026 </a>
 				{:else if json.ghMetadata?.issueUrl}
@@ -214,6 +228,76 @@
 		margin: 1rem auto;
 	}
 
+	.article-header:has(.essay-art) {
+		display: flow-root;
+	}
+	.article-header .essay-art {
+		float: right;
+		width: clamp(78px, 23%, 140px);
+		height: auto;
+		aspect-ratio: 1;
+		object-fit: contain;
+		margin: 0 0 0.5rem 1rem;
+		background: transparent;
+		view-transition-name: essay-art;
+	}
+	.article-header h1.illustrated {
+		font: 600 clamp(2.05rem, 5vw, 3.25rem)/1.06 var(--font-display);
+		letter-spacing: -0.035em;
+		view-transition-name: essay-title;
+	}
+	.article-header .find-line {
+		color: var(--pen);
+		font: 500 1.25rem/1.2 var(--hand);
+		order: 1;
+		min-height: 2rem;
+		display: inline-flex;
+		align-items: center;
+		gap: 0.25rem;
+	}
+	article :global(mark#notebook-note) {
+		scroll-margin-top: 38vh;
+		color: inherit;
+		background: linear-gradient(178deg, transparent 8%, var(--marker) 9% 94%, transparent 95%);
+		box-decoration-break: clone;
+		-webkit-box-decoration-break: clone;
+		padding-inline: 0.1em;
+	}
+	article :global(.notebook-aside) {
+		color: var(--pen);
+		font: 500 1.42rem/1.13 var(--hand);
+		display: block;
+		margin: 0.6rem 0;
+		text-wrap: pretty;
+	}
+	article :global(.notebook-aside)::before {
+		content: '✧';
+		color: var(--pencil);
+		margin-right: 0.4em;
+	}
+	@media (min-width: 1120px) {
+		article :global(:is(p, li):has(> .notebook-aside)) {
+			position: relative;
+		}
+		article :global(.notebook-aside) {
+			position: absolute;
+			left: calc(100% + 2.25rem);
+			top: -0.65rem;
+			width: 9.5rem;
+			transform: rotate(4deg);
+		}
+		article :global(.notebook-aside)::before {
+			display: block;
+			margin-bottom: 0.35rem;
+		}
+		article :global(.notebook-aside)::after {
+			display: block;
+			content: '⤶';
+			font: 2rem/1 var(--font-body);
+			transform: rotate(20deg);
+			width: 2rem;
+		}
+	}
 	.article-header {
 		margin-bottom: 1.75rem;
 		border-bottom: 1px solid var(--page-border);

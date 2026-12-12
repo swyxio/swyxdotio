@@ -153,8 +153,9 @@ test('Ideas and home use the same featured essay shelf, not competing featured l
 			'../src/components/FeaturedEssayShelf.svelte'
 		].map((path) => readFile(new URL(path, import.meta.url), 'utf8'))
 	);
+	assert.match(ideas, /<FeaturedEssayShelf\s*\/>/);
+	assert.match(home, /<FeaturedEssayShelf>\s*<NotebookIndex /);
 	for (const page of [ideas, home]) {
-		assert.match(page, /<FeaturedEssayShelf\s*\/>/);
 		assert.doesNotMatch(page, /MostPopular|\{#each FEATURED_ESSAYS/);
 		assert.match(page, /--site-max-width: 1160px/);
 	}
