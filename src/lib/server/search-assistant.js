@@ -1,3 +1,4 @@
+import { createIdeasSearchSnippet } from '../ideas-search-snippet.js';
 import { parseQuery, maxInput } from '../search-filters.ts';
 import { retrieveAssistantSources } from './search-retrieval.ts';
 import { openAnswer, readAnswer, ASSISTANT_RESERVATION_MICROS } from './search-answer.js';
@@ -137,7 +138,15 @@ export async function handleAssistantSearch(request, url, env, options) {
 				return;
 			}
 			send('sources', {
-				sources: sources.map(({ id, title, url, section }) => ({ id, title, url, section }))
+				sources: sources.map(({ id, title, url, section, text }) => ({
+					id,
+					title,
+					url,
+					section,
+					preview: createIdeasSearchSnippet(text.split('\n…\n').at(-1) ?? text, query.text, 240)
+						.map((part) => part.text)
+						.join('')
+				}))
 			});
 			if (!sources.length) {
 				finish('empty');

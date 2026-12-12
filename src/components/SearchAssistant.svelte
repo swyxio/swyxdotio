@@ -1,15 +1,16 @@
 <script lang="ts">
+	import { citeAnswer, type AnswerSource } from '$lib/search-citations';
 	import { onDestroy } from 'svelte';
 	import type { ParsedQuery } from '$lib/search-filters';
 	export let query: ParsedQuery;
 	$: writing =
 		['all', 'article'].includes(query.filters.type) &&
 		!query.excludedFilters.some((f) => f.key === 'type' && f.value === 'article');
-	type Source = { id: number; title: string; url: string; section: string };
 	let answer = '',
-		sources: Source[] = [],
+		sources: AnswerSource[] = [],
 		status = '',
 		busy = false;
+	$: rendered = citeAnswer(answer, sources);
 	let controller: AbortController | undefined;
 	let activeQuery = '';
 	function stop() {
@@ -118,16 +119,38 @@
 			>{/if}
 	</div>
 	{#if status}<p class="status" role="status">{status}</p>{/if}
-	{#if answer}<div class="answer">{answer}</div>{/if}
-	{#if sources.length}<ol class="sources" aria-label="Answer sources">
-			{#each sources as source}<li>
-					<a href={source.url}
-						>[{source.id}] {source.title}{#if source.section}<span>
-								· {source.section}</span
-							>{/if}</a
-					>
-				</li>{/each}
-		</ol>{/if}
+	{#if answer}
+		<div class="answer">
+			{#each rendered.parts as part, i (i)}{#if typeof part === 'string'}{part}{:else}<a
+						class="citation"
+						href={part.url}
+						target="_blank"
+						rel="external noopener"
+						aria-label={`Source ${part.number}, ${part.label}`}
+						title={part.label + '\n' + part.previews.join('\n')}>[{part.number}]</a
+					>{/if}{/each}
+		</div>
+	{/if}
+	{#if rendered.citations.length && (answer || !busy)}
+		<ol class="sources" aria-label="Answer sources">
+			{#each rendered.citations as source (source.url)}
+				<li>
+					<details>
+						<summary><span class="number">[{source.number}]</span> {source.label}</summary>
+						{#each source.previews as preview (preview)}
+							<p>{preview}</p>
+						{/each}
+						<a
+							href={source.url}
+							target="_blank"
+							rel="external noopener"
+							aria-label={'Read ' + source.label}>Read passage ↗</a
+						>
+					</details>
+				</li>
+			{/each}
+		</ol>
+	{/if}
 </section>
 
 <style>
@@ -171,6 +194,7 @@
 		opacity: 0.45;
 		cursor: default;
 	}
+	summary:focus-visible,
 	button:focus-visible,
 	a:focus-visible {
 		outline: 2px solid currentColor;
@@ -187,22 +211,56 @@
 		white-space: pre-wrap;
 		overflow-wrap: anywhere;
 	}
+	.citation,
+	.number {
+		color: var(--page-accent);
+		font: 600 0.8em/1.2 var(--font-display);
+		font-variant-numeric: tabular-nums;
+	}
+	.citation {
+		display: inline-block;
+		padding: 3px;
+		text-decoration: none;
+	}
+	.citation:hover,
+	summary:hover {
+		text-decoration: underline;
+		text-underline-offset: 3px;
+	}
 	.sources {
+		list-style: none;
 		margin: 16px 0 0;
-		padding-left: 22px;
-		font-size: 13px;
-		line-height: 1.7;
+		padding: 0;
+		font-size: 14px;
+		line-height: 1.5;
+		overflow-wrap: anywhere;
 	}
 	.sources li {
-		padding-left: 3px;
+		border-top: 1px solid var(--page-border);
 	}
-	a {
+	summary {
+		padding: 12px 0;
+		cursor: pointer;
+	}
+	summary::marker {
+		color: var(--page-accent);
+	}
+	.number {
+		font-size: 1em;
+		margin-inline: 4px;
+	}
+	details p {
+		margin: 0 0 10px 20px;
+		padding-inline-start: 12px;
+		border-inline-start: 2px solid var(--page-border);
+		font: 16px/1.5 var(--font-reading);
+	}
+	details a {
+		display: inline-block;
+		margin: 0 0 14px 34px;
 		color: inherit;
 		text-decoration-color: var(--page-accent);
 		text-underline-offset: 3px;
-	}
-	a span {
-		opacity: 0.7;
 	}
 	@media (max-width: 520px) {
 		.ask-row {

@@ -162,7 +162,7 @@ test('empty retrieval is streamed without paying for inference', async () => {
 	assert.equal(calls.length, 0);
 	assert.equal(reservations.length, 0);
 });
-test('one reserved non-thinking model call streams normalized safe tokens and metadata only', async () => {
+test('one reserved non-thinking model call streams safe tokens and bounded passage previews', async () => {
 	const { env, options, calls, reservations } = setup();
 	env.AI.run = async (...args) => {
 		calls.push(args);
@@ -188,6 +188,8 @@ test('one reserved non-thinking model call streams normalized safe tokens and me
 		}));
 	assert.equal(events[0].event, 'sources');
 	assert(!('text' in events[0].data.sources[0]));
+	assert.match(events[0].data.sources[0].preview, /intersection|conference advice/i);
+	assert.ok(events[0].data.sources.every((s) => s.preview.length <= 242));
 	assert.equal(
 		events
 			.filter((x) => x.event === 'token')

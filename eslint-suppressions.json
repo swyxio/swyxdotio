@@ -93,14 +93,6 @@
 			"count": 1
 		}
 	},
-	"src/components/SearchAssistant.svelte": {
-		"svelte/no-navigation-without-resolve": {
-			"count": 1
-		},
-		"svelte/require-each-key": {
-			"count": 1
-		}
-	},
 	"src/components/SearchDialog.svelte": {
 		"svelte/no-navigation-without-resolve": {
 			"count": 3

@@ -67,10 +67,14 @@ export function createAnswerFilter(sourceCount) {
 				}
 				if (pending[0] === '[') {
 					const end = pending.indexOf(']');
-					if (end < 0 && pending.length < 12 && !final) break;
-					if (end >= 0 && /^\d+$/.test(pending.slice(1, end))) {
-						const id = Number(pending.slice(1, end));
-						if (id >= 1 && id <= sourceCount) output += `[${id}]`;
+					if (end < 0 && pending.length < 48 && !final) break;
+					if (end >= 0 && /^\d+(?:,\s*\d+)*$/.test(pending.slice(1, end))) {
+						const ids = pending
+							.slice(1, end)
+							.split(',')
+							.map(Number)
+							.filter((id) => id >= 1 && id <= sourceCount);
+						if (ids.length) output += '[' + [...new Set(ids)].join(', ') + ']';
 						pending = pending.slice(end + 1);
 						continue;
 					}
