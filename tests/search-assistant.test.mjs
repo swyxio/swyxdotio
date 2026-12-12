@@ -5,10 +5,12 @@ import { createSearchIndex, projectSearchCatalog } from '../src/lib/server/site-
 import {
 	createAnswerFilter,
 	extractAssistantDelta,
-	retrieveAssistantSources,
-	readAssistantQuestion,
-	handleAssistantSearch,
 	ASSISTANT_RESERVATION_MICROS
+} from '../src/lib/server/search-answer.js';
+import { retrieveAssistantSources } from '../src/lib/server/search-retrieval.ts';
+import {
+	readAssistantQuestion,
+	handleAssistantSearch
 } from '../src/lib/server/search-assistant.js';
 const base = 'https://swyx.io';
 const items = [
@@ -361,4 +363,53 @@ test('filtered answers use only eligible passages and never spend for excluded e
 		assert.match(await response.text(), /"status":"empty"/);
 		assert.equal(calls.length + reservations.length, 0);
 	}
+});
+
+test('two subjects share one model call and one budget reservation, with stage timings', async () => {
+	const docs = ['Public Learning', 'Creative Practice'].map((title, i) => ({
+		title,
+		slug: 'essay-' + i,
+		content: 'This is an independently published essay with enough text for a grounded citation.'
+	}));
+	const { env, options, calls, reservations } = setup();
+	options.loadCatalog = async () => createSearchIndex(projectSearchCatalog(docs), docs);
+	const req = request('Compare Public Learning with Creative Practice');
+	const response = await handleAssistantSearch(req, new URL(req.url), env, options);
+	assert.match(
+		response.headers.get('Server-Timing'),
+		/^catalog;dur=[\d.]+, retrieval;dur=[\d.]+, budget;dur=[\d.]+$/
+	);
+	assert.match(await response.text(), /"status":"complete"/);
+	assert.equal(calls.length, 1);
+	assert.equal(reservations.length, 1);
+	const prompt = JSON.parse(calls[0][1].messages[1].content);
+	assert.deepEqual(
+		prompt.excerpts.map((e) => e.title),
+		docs.map((d) => d.title)
+	);
+	assert.equal(prompt.question, 'Compare Public Learning with Creative Practice');
+});
+
+test('EOF without DONE flushes the last provider frame and grouped chunk boundaries once', async () => {
+	const { env, options } = setup();
+	env.AI.run = async () =>
+		new ReadableStream({
+			start(c) {
+				c.enqueue(
+					new TextEncoder().encode('data: {"response":"  Hi ["}\n\ndata: {"response":"1]"}')
+				);
+				c.close();
+			}
+		});
+	const req = request();
+	const response = await handleAssistantSearch(req, new URL(req.url), env, options);
+	const events = (await response.text())
+		.trim()
+		.split('\n\n')
+		.map((f) => JSON.parse(f.split('data: ')[1]));
+	assert.equal(events.map((e) => e.text ?? '').join(''), 'Hi [1]');
+	assert.deepEqual(
+		events.filter((e) => e.status),
+		[{ status: 'complete' }]
+	);
 });

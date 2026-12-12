@@ -314,14 +314,6 @@
 			"count": 1
 		}
 	},
-	"src/lib/server/search-assistant.js": {
-		"no-constant-condition": {
-			"count": 1
-		},
-		"no-unused-vars": {
-			"count": 1
-		}
-	},
 	"src/lib/server/tools-logs-export.js": {
 		"no-control-regex": {
 			"count": 1

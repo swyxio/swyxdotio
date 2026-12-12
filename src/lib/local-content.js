@@ -8,21 +8,24 @@ import talksYml from '../../talks.yml?raw';
  * @typedef {import('./types').ContentItem & { instances?: { date?: Date | string, venue?: string, video?: string }[] }} SpeakingItem
  */
 
+// The YAML is bundled with this Worker version and never changes between requests.
+/** @type {SpeakingItem[] | undefined} */
+let speaking;
 /** @returns {Promise<SpeakingItem[]>} */
 export async function listSpeaking() {
-	const x = podcastsYml;
-	const y = talksYml;
-	const podcasts = /** @type {SpeakingItem[]} */ (YAML.parse(x)).map((podcast) => {
+	if (speaking) return speaking;
+	const podcasts = /** @type {SpeakingItem[]} */ (YAML.parse(podcastsYml)).map((podcast) => {
 		podcast.category = 'podcast';
 		podcast.date = new Date(podcast.date);
 		return podcast;
 	});
-	const talks = /** @type {SpeakingItem[]} */ (YAML.parse(y)).map((talk) => {
+	const talks = /** @type {SpeakingItem[]} */ (YAML.parse(talksYml)).map((talk) => {
 		talk.category = 'talk';
 		talk.date = new Date(talk.instances?.[0]?.date ?? 0);
 		return talk;
 	});
-	return podcasts.concat(talks);
+	speaking = podcasts.concat(talks);
+	return speaking;
 }
 
 // export async function getBlogpost(slug) {
