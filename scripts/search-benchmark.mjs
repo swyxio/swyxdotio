@@ -1,3 +1,4 @@
+import { paraphrases } from './search-paraphrases.mjs';
 // Compare fresh processes to avoid sharing Orama or Markdown warm-up across variants.
 // The in-memory KV fixture isolates CPU work. It does not simulate network latency.
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -53,41 +54,12 @@ if (!mode) {
 			Object.fromEntries(['cold', 'cpu', 'warm'].map((key) => [key, median(key)]))
 		);
 	}
-	// Deliberately hard paraphrases, separate from the regression suite. Replay the
-	// first Gemma tool call verbatim so an offline run never incurs model charges.
-	const challenge = [
-		[
-			'How can I increase the chances of lucky breaks?',
-			'/create-luck#luck-surface-area',
-			'How to Create Luck'
-		],
-		[
-			'How long should I spend stuck before reaching out to a teammate?',
-			'/help-timeouts#personal-help-timeout-policy',
-			'stuck teammate reaching out'
-		],
-		['How can I make serendipity more likely?', '/create-luck#luck-surface-area', 'serendipity'],
-		[
-			'How can I get better at coding by rebuilding existing software?',
-			'/clone-open-source-apps',
-			'rebuilding software coding skills'
-		],
-		[
-			'How do I pick a subject for a conference presentation?',
-			'/cfp-advice#pick-a-topic',
-			'conference presentation topics'
-		],
-		['How do I share what I study online?', '/learn-in-public', 'How to Thought Lead']
-	];
-	const index = catalog();
-	const compare = [];
-	for (const [question, url, rewrite] of challenge) {
-		const query = parseQuery(question);
-		const hit = async (text) =>
-			(await retrieveAssistantSources(index, { ...query, text })).some((s) => s.url === url);
-		compare.push({ question, direct: await hit(query.text), rewrite, retry: await hit(rewrite) });
-	}
-	console.table(compare);
+	console.log(
+		'Passage rank for keyword, BGE candidate, hybrid and recorded Gemma rewrite (null = miss)'
+	);
+	const rowsByQuestion = [];
+	for (const item of paraphrases(catalog())) rowsByQuestion.push(await item.evaluate());
+	console.table(rowsByQuestion);
 } else {
 	const snapshot = mode === 'snapshot' ? readFileSync(path, 'utf8') : null;
 	const query = parseQuery(

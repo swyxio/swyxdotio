@@ -20,7 +20,7 @@ export type AnswerPart =
 export function citeAnswer(answer: string, sources: AnswerSource[]) {
 	const citations = new Map<string, Citation>();
 
-	// Allocate numbers once in evidence order. Later tokens can cite a destination
+	// Allocate numbers once in source order. Later tokens can cite a destination
 	// in any order without removing a preview or changing its number.
 	const byId = new Map<number, Citation>();
 	for (const source of sources) {

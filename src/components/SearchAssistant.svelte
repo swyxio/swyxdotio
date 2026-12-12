@@ -6,7 +6,8 @@
 	$: writing =
 		['all', 'article'].includes(query.filters.type) &&
 		!query.excludedFilters.some((f) => f.key === 'type' && f.value === 'article');
-	let answer = '',
+	let provisional = false,
+		answer = '',
 		sources: AnswerSource[] = [],
 		status = '',
 		busy = false;
@@ -67,7 +68,8 @@
 					const data = JSON.parse(raw);
 					if (event === 'sources') {
 						sources = data.sources;
-						status = 'Reading the notebook…';
+						provisional = data.provisional;
+						status = data.pending ? 'Looking for related passages…' : 'Reading the notebook…';
 					}
 					if (event === 'token') {
 						answer += data.text;
@@ -142,7 +144,10 @@
 			{#each rendered.citations as source (source.url)}
 				<li>
 					<details open>
-						<summary><span class="number">[{source.number}]</span> {source.label}</summary>
+						<summary>
+							<span class="number">{provisional ? 'Keyword match' : `[${source.number}]`}</span>
+							{source.label}
+						</summary>
 						{#each source.previews as preview (preview)}
 							<p>{preview}</p>
 						{/each}

@@ -1,5 +1,5 @@
 import { parseQuery, maxInput } from '../search-filters.ts';
-import { passagePreview, retrieveAssistantSources } from './search-retrieval.ts';
+import { passagePreview, prepareAssistantSources } from './search-retrieval.ts';
 import { openAnswer, readAnswer, ASSISTANT_RESERVATION_MICROS } from './search-answer.js';
 
 const encoder = new TextEncoder();
@@ -84,13 +84,13 @@ export async function handleAssistantSearch(request, url, env, options) {
 		return failure(503, 'Ask search is temporarily unavailable');
 	}
 	const start = performance.now();
-	let sources, indexed;
+	let plan, indexed;
 	try {
 		const catalog = await options.loadCatalog(query);
 		if (request.signal.aborted) return failure(499, 'Request cancelled');
 		indexed = performance.now();
 		const { semantic } = options;
-		sources = await retrieveAssistantSources(
+		plan = prepareAssistantSources(
 			catalog,
 			query,
 			semantic ? () => semantic(catalog, query.text) : undefined
@@ -109,6 +109,8 @@ export async function handleAssistantSearch(request, url, env, options) {
 			let ended = false;
 			/** @type {number | undefined} */
 			let budgetMs;
+			/** @type {number | undefined} */
+			let semanticMs;
 			/** @param {string} event @param {unknown} data */
 			const send = (event, data) => {
 				if (!ended)
@@ -117,8 +119,8 @@ export async function handleAssistantSearch(request, url, env, options) {
 			/** @param {string} status */
 			const finish = (status) => {
 				if (!ended) {
-					// The response headers have already gone out with the evidence.
-					send('done', { status, budgetMs });
+					// The response headers have already gone out with the first passages.
+					send('done', { status, semanticMs, budgetMs });
 					ended = true;
 					clearTimeout(timer);
 					request.signal.removeEventListener('abort', abort);
@@ -135,7 +137,8 @@ export async function handleAssistantSearch(request, url, env, options) {
 				void providerReader?.cancel().catch(() => {});
 				finish('timeout');
 			};
-			let timer = setTimeout(expire, options.budgetDeadlineMs ?? 10000);
+			/** @type {ReturnType<typeof setTimeout> | undefined} */
+			let timer;
 			cleanup = () => {
 				ended = true;
 				clearTimeout(timer);
@@ -146,22 +149,36 @@ export async function handleAssistantSearch(request, url, env, options) {
 				abort();
 				return;
 			}
-			send('sources', {
-				sources: sources.map(({ id, title, url, section, text }) => ({
-					id,
-					title,
-					url,
-					section,
-					preview: passagePreview(text, query.text)
-				}))
-			});
-			if (!sources.length) {
+			/** @param {typeof plan.initial} sources @param {boolean} [pending] */
+			const show = (sources, pending = false) =>
+				send('sources', {
+					pending,
+					provisional: pending && plan.provisional,
+					sources: sources.map(({ id, title, url, section, text }) => ({
+						id,
+						title,
+						url,
+						section,
+						preview: passagePreview(text, query.text)
+					}))
+				});
+			show(plan.initial, !!plan.refine);
+			if (!plan.initial.length) {
 				finish('empty');
 				return;
 			}
 			void (async () => {
 				try {
-					// Show evidence even if D1 is slow or the monthly budget has been exhausted.
+					let sources = plan.initial;
+					if (plan.refine) {
+						const started = performance.now();
+						sources = await plan.refine();
+						semanticMs = Math.round(performance.now() - started);
+						if (cancelled) return;
+						show(sources);
+					}
+					// A slow lookup must not consume the budget or generation window.
+					timer = setTimeout(expire, options.budgetDeadlineMs ?? 10000);
 					const before = performance.now();
 					const reserved = await options.reserveBudget(
 						env.READ_COUNTERS,

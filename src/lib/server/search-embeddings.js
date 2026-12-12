@@ -2,6 +2,7 @@ import { reserveAiBudget, MONTHLY_BUDGET_MICROS, AI_GATEWAY_ID } from './ai-budg
 import { createHash } from 'node:crypto';
 import { gzipSync, gunzipSync, strToU8, strFromU8 } from 'fflate';
 
+export const SEARCH_DEADLINES_MS = { typeahead: 900, assistant: 5000 };
 export const EMBEDDING_MODEL = '@cf/baai/bge-small-en-v1.5';
 export const EMBEDDING_VERSION = 'bge-small-cls-v1';
 export { MONTHLY_BUDGET_MICROS };
@@ -16,6 +17,18 @@ export const embeddingKey = (text) =>
 /** @param {Catalog['passages'][number]} passage */
 export const embeddingText = (passage) =>
 	`${passage.record.title}\n${passage.heading}\n${passage.text}`.slice(0, 2000);
+// Passage objects belong to one immutable catalog. Edited text gets a new object.
+/** @type {WeakMap<Catalog['passages'][number],string>} */
+const passageKeys = new WeakMap();
+/** @param {Catalog['passages'][number]} passage */
+function passageKey(passage) {
+	let key = passageKeys.get(passage);
+	if (!key) {
+		key = embeddingKey(embeddingText(passage));
+		passageKeys.set(passage, key);
+	}
+	return key;
+}
 /** @param {unknown} vector @returns {vector is number[]} */
 export function validVector(vector) {
 	return (
@@ -140,8 +153,8 @@ async function refresh(env) {
 export async function warmEmbeddings(catalog, env) {
 	await refresh(env);
 	const missing = catalog.passages
-		.map((p) => ({ text: embeddingText(p), key: embeddingKey(embeddingText(p)) }))
-		.filter((p) => !vectors.has(p.key));
+		.filter((p) => !vectors.has(passageKey(p)))
+		.map((p) => ({ text: embeddingText(p), key: passageKey(p) }));
 	let batch = [...new Map(missing.map((p) => [p.key, p])).values()].slice(0, 32);
 	if (!batch.length) return { remaining: 0, indexed: vectors.size };
 	// A KV snapshot can lag concurrent writers. Consult D1 for these hashes before
@@ -198,25 +211,52 @@ export function scheduleEmbeddingWarmup(catalog, platform) {
 }
 /** @type {Map<string,Promise<number[]|null>>} */
 const queries = new Map();
-/** @param {Environment} env @param {string} q */
-async function queryVector(env, q) {
+// Keep successful vectors only, keyed by the model-versioned digest. Never cache
+// search results here because the public catalog and filters change independently.
+const queryLimit = 128;
+/** @type {Map<string,{vector:number[],expires:number}>} */
+const recentQueries = new Map();
+/** @param {Environment} env @param {string} q @param {App.Platform['context']} context */
+async function queryVector(env, q, context) {
 	const text = `Represent this sentence for searching relevant passages: ${q}`;
 	const key = `search-query:${embeddingKey(text)}`;
-	if (queries.has(key)) return queries.get(key);
+	const recent = recentQueries.get(key);
+	if (recent && recent.expires > Date.now()) return recent.vector;
+	recentQueries.delete(key);
+	const running = queries.get(key);
+	if (running) return running;
 	const pending = (async () => {
 		const cached = await env.CONTENT_MANIFEST?.get(key);
 		if (cached) {
-			const vector = JSON.parse(cached);
-			if (validVector(vector)) return vector;
+			try {
+				const vector = JSON.parse(cached);
+				if (validVector(vector)) return vector;
+			} catch {
+				// Replace malformed cache entries through the normal budget gate.
+			}
 		}
 		const result = await embed(env, [text]);
 		if (!result) return null;
-		await env.CONTENT_MANIFEST?.put(key, JSON.stringify(result[0]), { expirationTtl: 86400 * 30 });
-		return result[0];
+		const [vector] = result;
+		if (env.CONTENT_MANIFEST) {
+			const write = env.CONTENT_MANIFEST.put(key, JSON.stringify(vector), {
+				expirationTtl: 86400 * 30
+			}).catch(() => {});
+			context?.waitUntil(write);
+		}
+		return vector;
 	})();
 	queries.set(key, pending);
 	try {
-		return await pending;
+		const vector = await pending;
+		if (vector) {
+			if (recentQueries.size >= queryLimit) {
+				const oldest = recentQueries.keys().next();
+				if (!oldest.done) recentQueries.delete(oldest.value);
+			}
+			recentQueries.set(key, { vector, expires: Date.now() + 5 * 60_000 });
+		}
+		return vector;
 	} finally {
 		queries.delete(key);
 	}
@@ -226,7 +266,12 @@ async function queryVector(env, q) {
  * @param {number} [deadlineMs]
  * @returns {Promise<{id:string,score:number}[]|null>}
  */
-export async function semanticMatches(catalog, platform, q, deadlineMs = 900) {
+export async function semanticMatches(
+	catalog,
+	platform,
+	q,
+	deadlineMs = SEARCH_DEADLINES_MS.typeahead
+) {
 	const env = platform?.env;
 	if (!q || !env?.AI || !env.READ_COUNTERS) return null;
 	let timer;
@@ -234,21 +279,18 @@ export async function semanticMatches(catalog, platform, q, deadlineMs = 900) {
 		const work = (async () => {
 			// Independent KV reads overlap; request-scoped binding wrappers do not
 			// invalidate this worker isolate's short-lived public vector cache.
-			const [, query] = await Promise.all([refresh(env), queryVector(env, q)]);
-			const available = catalog.passages.filter((p) => vectors.has(embeddingKey(embeddingText(p))));
-			if (!available.length) return null;
+			const [, query] = await Promise.all([refresh(env), queryVector(env, q, platform?.context)]);
 			if (!query) return null;
-			return available
-				.map((p) => ({
-					id: p.id,
-					score: cosine(
-						query,
-						/** @type {number[]} */ (vectors.get(embeddingKey(embeddingText(p))))
-					)
-				}))
-				.filter((p) => p.score >= 0.6)
-				.sort((a, b) => b.score - a.score)
-				.slice(0, 100);
+			const matches = [];
+			let indexed = false;
+			for (const passage of catalog.passages) {
+				const vector = vectors.get(passageKey(passage));
+				if (!vector) continue;
+				indexed = true;
+				const score = cosine(query, vector);
+				if (score >= 0.6) matches.push({ id: passage.id, score });
+			}
+			return indexed ? matches.sort((a, b) => b.score - a.score).slice(0, 100) : null;
 		})();
 		// A deadline must not abandon a budgeted call before it caches its result.
 		platform?.context?.waitUntil(work.then(() => {}).catch(() => {}));

@@ -9,7 +9,7 @@ const sources = [
 	{ id: 3, title: 'Essay', section: 'One', url: '/essay#one', preview: 'Another example' }
 ];
 
-test('citations are numbered in evidence order and consolidate matching destinations only', () => {
+test('citations are numbered in source order and consolidate matching destinations only', () => {
 	const { parts, citations } = citeAnswer('First [2]. Then [3, 1] [2]. Again [1].', sources);
 	assert.deepEqual(
 		parts[0].children.filter((p) => typeof p !== 'string').map((p) => p.number),
@@ -31,7 +31,7 @@ test('only real source IDs survive grouped markers split across chunks', () => {
 	assert.equal(text, 'Example [2, 3] and ');
 	assert.equal(citeAnswer('Partial [1,', sources).parts[0].children[0], 'Partial [1,');
 	assert.deepEqual(citeAnswer('Missing [42].', sources).parts[0].children, ['Missing ', '.']);
-	assert.equal(citeAnswer('No evidence.', sources).citations.length, 2);
+	assert.equal(citeAnswer('No passages.', sources).citations.length, 2);
 });
 
 test('Markdown formatting is structural and only catalog citations create links', () => {
@@ -54,7 +54,7 @@ test('Markdown formatting is structural and only catalog citations create links'
 	assert.equal(citeAnswer('1. One\n2. Two', sources).parts[0].tag, 'ol');
 });
 
-test('partial, out-of-order and absent citations never mutate the evidence list', () => {
+test('partial, out-of-order and absent citations never mutate the source list', () => {
 	const baseline = citeAnswer('', sources).citations;
 	for (const answer of ['Start [', 'Start [2]', 'Start [2]. Then [3,', 'Start [2]. Then [3, 1].']) {
 		assert.deepEqual(citeAnswer(answer, sources).citations, baseline);

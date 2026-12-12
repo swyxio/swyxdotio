@@ -30,9 +30,13 @@ If you want to make a site based on this, see https://github.com/swyxio/swyxkit 
   Try `"learn in public" type:article after:2017 -crypto` or `react -type:talk`. Date bounds
   exclude the named year or ISO day. A quoted phrase must occur in a single indexed field.
   A negative word or phrase anywhere in a document excludes the whole document.
-  `src/lib/server/search-matching.ts` applies these constraints to results and assistant evidence.
+  `src/lib/server/search-matching.ts` applies these constraints to results and assistant passages.
   Autocomplete counts each document once with all other filters applied. The assistant uses
   published article prose only and skips inference when no eligible passages remain.
+  The first keyword match streams immediately. A weak match stays unnumbered until related
+  passages arrive. A strong match keeps its number when the assistant adds more sources.
+  A Worker keeps up to 128 successful query vectors for five minutes, keyed by a versioned
+  digest. Every lookup still scores the current public catalog and checks the active filters.
 - **Instant publishing:** a GitHub Issues webhook hits `/api/revalidate`, which verifies the
   signature, refreshes the KV manifest, and rolls a KV-backed cache generation. Cache keys also
   include the Worker version, so both publishes and deploys bypass older edge entries.
@@ -472,7 +476,10 @@ After deployment:
 - `npm run search:bench` compares parsing public Markdown, restoring prebuilt passages, and
   filtering out all writing in five fresh Node processes per variant. It checks the answer
   sources match and reports medians. KV is simulated in memory, so timings exclude network I/O.
-  It also scores six difficult paraphrases against recorded Gemma rewrites without calling a model.
+  The evaluation and benchmark replay six paraphrases from `tests/fixtures/search-paraphrases.json` and report
+  the target rank for keywords, BGE candidates, hybrid retrieval and recorded Gemma rewrites. The fixture
+  stores up to 100 BGE matches per question by passage digest. Refresh those scores after a model change.
+  A missing target with no baseline rank is reported as TODO. Established ranks are enforced.
 - The Worker caches public passage text and anchors under a versioned digest of the article
   bodies for seven days. A cache miss builds from current Markdown. Bump the version in
   `search-snapshot.js` when changing section splitting or anchor generation. The existing
