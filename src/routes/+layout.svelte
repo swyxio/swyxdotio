@@ -25,6 +25,7 @@
 	$: privateTabTool = $page.url.pathname === '/tools/tabs';
 	let chatCollapsed = false;
 	let nick = '';
+	let ownerToken = '';
 	/** @type {LiveChat | undefined} */
 	let liveChat;
 	/** @type {LivePresence | undefined} */
@@ -89,6 +90,7 @@
 			bind:this={liveChat}
 			bind:collapsed={chatCollapsed}
 			bind:nick
+			bind:ownerToken
 			allowSidebar={!immersiveTool}
 			presence={chatPresence}
 			onPresenceVisibility={(hidden) => livePresence?.setHidden(hidden)}
@@ -121,6 +123,7 @@
 						bind:this={livePresence}
 						pageKey={presencePageKey}
 						{nick}
+						{ownerToken}
 						admissionRate={presenceAdmissionRate}
 						on:change={(event) => (presence = event.detail)}
 						on:chatNotice={(event) => liveChat?.noteMessage(event.detail)}

@@ -1,3 +1,5 @@
+import { OWNER_NICK, normalizeGuestNick } from '../../src/lib/chat-nick.js';
+import { validOwnerToken } from './owner.js';
 import {
 	PRESENCE_COLORS,
 	PRESENCE_NICK_INTERVAL_MS,
@@ -108,7 +110,14 @@ function makeJoinFrame(peer) {
 }
 
 function sitewideReaderFrame(peer) {
-	return [V, 'u', peer.id, peer.pageKey, peer.nick || `reader${peer.id.slice(0, 4)}`];
+	if (peer.owner) return [V, 'u', peer.id, peer.pageKey, OWNER_NICK, true];
+	return [
+		V,
+		'u',
+		peer.id,
+		peer.pageKey,
+		normalizeGuestNick(peer.nick) || `reader${peer.id.slice(0, 4)}`
+	];
 }
 
 export class PresenceRoom {
@@ -372,12 +381,16 @@ export class PresenceRoom {
 			return;
 		}
 
-		if (message.type === 'nick') {
-			if (peer.nick === message.nick) return;
+		if (message.type === 'nick' || message.type === 'owner') {
+			const owner = message.type === 'owner';
+			if (owner && !validOwnerToken(this.env, message.token)) return;
+			const nick = owner ? OWNER_NICK : message.nick;
+			if (peer.nick === nick && Boolean(peer.owner) === owner) return;
 			const now = Date.now();
 			if (now - state.nickAt < PRESENCE_NICK_INTERVAL_MS) return;
 			state.nickAt = now;
-			peer.nick = message.nick;
+			peer.nick = nick;
+			peer.owner = owner;
 			socket.serializeAttachment(peer);
 			if (peer.pageKey) this.broadcastReader(sitewideReaderFrame(peer), socket);
 			return;

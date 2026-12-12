@@ -4,6 +4,7 @@
 	import { SvelteMap } from 'svelte/reactivity';
 	import { canonicalPresencePath } from '$lib/read-counter';
 	import { capturePresenceAnchor, resolvePresenceAnchor } from '$lib/presence-anchor';
+	import { OWNER_NICK } from '$lib/chat-nick';
 	import { PRESENCE_NICK_INTERVAL_MS } from '$lib/presence-contracts';
 	import {
 		PRESENCE_ADMISSION_PREFIX,
@@ -29,6 +30,7 @@
 	export let pageKey;
 	/** @type {string} */
 	export let nick = '';
+	export let ownerToken = '';
 	/** @type {number} */
 	export let admissionRate = 1;
 	const dispatch = createEventDispatcher();
@@ -70,7 +72,7 @@
 	let nickTimer = 0;
 	let lastSentNick = '';
 	let lastNickAt = 0;
-	$: if (mounted && typeof nick === 'string') scheduleNick();
+	$: if (mounted && typeof nick === 'string' && typeof ownerToken === 'string') scheduleNick();
 	$: peerList = [...peers.values()].filter((peer) => peer.id !== selfId);
 	$: readersByPage = [...siteReaders.entries()].reduce((pages, [id, reader]) => {
 		if (id !== selfId) {
@@ -158,7 +160,9 @@
 
 	function syncNick() {
 		if (!selfId) return;
-		const frame = nicknameFrame(nick) || nicknameFrame(`reader${selfId.slice(0, 4)}`);
+		const frame = ownerToken
+			? JSON.stringify([1, 'o', ownerToken])
+			: nicknameFrame(nick) || nicknameFrame(`reader${selfId.slice(0, 4)}`);
 		if (frame && frame !== lastSentNick && send(frame)) {
 			lastSentNick = frame;
 			lastNickAt = Date.now();
@@ -571,19 +575,23 @@
 					Math.max(document.documentElement.scrollHeight, window.innerHeight)}
 				{@const flag = countryFlag(peer.country)}
 				{@const name = siteReaders.get(peer.id)?.nick || `reader${peer.id.slice(0, 4)}`}
-				{@const label = peerLabel(peer.country, name)}
+				{@const owner = name === OWNER_NICK}
+				{@const color = owner ? '#ffd166' : peer.color}
+				{@const label = peerLabel(peer.country, owner ? 'swyx, site owner' : name)}
 				{#if peer.mode === 'r'}
 					<span
+						class:owner
 						class="rail-marker"
-						style={`--presence-y:${Math.min(0.94, Math.max(0.06, readingDepth))};--presence-color:${peer.color}`}
+						style={`--presence-y:${Math.min(0.94, Math.max(0.06, readingDepth))};--presence-color:${color}`}
 						title={label}
 						aria-label={label}>{flag}<span class="rail-name" aria-hidden="true">{name}</span></span
 					>
 				{:else if position.y < 0 || position.y > innerHeight - 21}
 					<span
 						class:bottom={position.y > innerHeight - 21}
+						class:owner
 						class="offscreen-marker"
-						style={`--presence-x:${Math.min(innerWidth - 36, Math.max(14, position.x))}px;--presence-color:${peer.color}`}
+						style={`--presence-x:${Math.min(innerWidth - 36, Math.max(14, position.x))}px;--presence-color:${color}`}
 						title={label}
 						aria-label={`${label}, ${position.y < 0 ? 'above' : 'below'} the viewport`}
 						>{flag} {name}</span
@@ -591,8 +599,9 @@
 				{:else}
 					<span
 						class:temporary={peer.mode === 't' && clock - peer.updatedAt < 1_500}
+						class:owner
 						class="remote-cursor"
-						style={`--presence-x:${position.x}px;--presence-y:${position.y}px;--presence-color:${peer.color}`}
+						style={`--presence-x:${position.x}px;--presence-y:${position.y}px;--presence-color:${color}`}
 						title={label}
 						aria-label={label}
 					>
@@ -669,6 +678,13 @@
 		padding: 3px 6px;
 		color: var(--page-text);
 		box-shadow: 0 2px 8px rgb(15 23 42 / 0.12);
+	}
+	.owner .country-tag,
+	.owner .rail-name,
+	.offscreen-marker.owner {
+		background: #18261e;
+		color: var(--presence-color);
+		border-color: var(--presence-color);
 	}
 	.country-tag.flip {
 		left: auto;

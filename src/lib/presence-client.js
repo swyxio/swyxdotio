@@ -1,4 +1,5 @@
-import { PRESENCE_MODES, PRESENCE_REACTIONS, normalizePresenceNick } from './presence-contracts.js';
+import { OWNER_NICK, normalizeGuestNick } from './chat-nick.js';
+import { PRESENCE_MODES, PRESENCE_REACTIONS } from './presence-contracts.js';
 
 export { PRESENCE_REACTIONS } from './presence-contracts.js';
 
@@ -186,9 +187,11 @@ export function parsePresenceFrame(input, now = Date.now()) {
 		/^[a-f0-9-]{36}$/.test(input[2])
 	)
 		return { type: 'chatNotice', id: input[2] };
-	if (type === 'u' && input.length === 5) {
+	if (type === 'u' && (input.length === 5 || input.length === 6)) {
 		const [, , id, key, value] = input;
-		const nick = normalizePresenceNick(value);
+		const owner = input.length === 6 && input[5] === true && value === OWNER_NICK;
+		if (input.length === 6 && !owner) return null;
+		const nick = owner ? OWNER_NICK : normalizeGuestNick(value);
 		if (
 			typeof id !== 'string' ||
 			!/^[a-zA-Z0-9_-]{1,24}$/.test(id) ||
@@ -300,6 +303,6 @@ export function celebrationFrame() {
 
 /** @param {string} value */
 export function nicknameFrame(value) {
-	const nick = normalizePresenceNick(value);
+	const nick = normalizeGuestNick(value);
 	return nick ? JSON.stringify([1, 'n', nick]) : null;
 }

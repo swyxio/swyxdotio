@@ -641,6 +641,7 @@ test('sitewide readers exclude self, link to other pages, and show same-page cur
 		await expect(page.locator('.remote-cursor')).toContainText('Bob');
 		const otherChat = await openChat(other);
 		await otherChat.getByLabel('Nickname (unverified)').fill('Bea');
+		await otherChat.getByLabel('Nickname (unverified)').blur();
 		await expect(page.locator('.remote-cursor')).toContainText('Bea', { timeout: 5_000 });
 
 		const reopened = await openChat(page);

@@ -497,7 +497,7 @@
 	},
 	"workers/presence/chat-room.js": {
 		"no-control-regex": {
-			"count": 2
+			"count": 1
 		}
 	}
 }

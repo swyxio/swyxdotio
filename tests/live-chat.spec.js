@@ -527,3 +527,61 @@ test('closing chat after jumping to an article heading keeps that position', asy
 	await expect(page.getByRole('region', { name: 'swyx.irc', exact: true })).toHaveCount(0);
 	expect(await page.evaluate(() => window.scrollY)).toBeCloseTo(before, 0);
 });
+
+test('owner credentials stay out of saved nicknames and only verified messages are gold', async ({
+	page,
+	context
+}) => {
+	await page.setViewportSize({ width: 1600, height: 900 });
+	const handle = 'swyx-test-only';
+	await context.routeWebSocket('**/api/chat', (socket) => {
+		socket.send(
+			JSON.stringify({
+				type: 'history',
+				messages: [{ id: 'guest', nick: 'Alice', text: 'hi', createdAt: Date.now() }]
+			})
+		);
+		socket.onMessage((data) => {
+			const frame = JSON.parse(String(data));
+			expect(frame.nick).toBeUndefined();
+			expect(frame.ownerHandle).toBe(handle);
+			socket.send(
+				JSON.stringify({
+					type: 'message',
+					message: {
+						id: 'owner',
+						nick: 'swyx',
+						owner: true,
+						text: frame.text,
+						createdAt: Date.now()
+					}
+				})
+			);
+			socket.send(JSON.stringify({ type: 'ack', requestId: frame.requestId, id: 'owner' }));
+		});
+	});
+	await page.goto(`${baseUrl}/about`);
+	const chat = page.getByRole('region', { name: 'swyx.irc', exact: true });
+	const nick = chat.getByLabel('Nickname (unverified)');
+	await expect
+		.poll(() => page.evaluate(() => localStorage.getItem('swyx:chat:nick:v1')))
+		.toBeTruthy();
+	await nick.fill(handle);
+	await nick.press('Home');
+	await nick.press('Delete');
+	await nick.blur();
+	await expect(nick).toHaveAttribute('type', 'password');
+	await expect
+		.poll(() => page.evaluate(() => localStorage.getItem('swyx:chat:nick:v1')))
+		.toBeNull();
+	await nick.fill(handle);
+	await expect(nick).toHaveAttribute('type', 'password');
+	await chat.getByLabel('Message', { exact: true }).fill('hello');
+	await chat.getByRole('button', { name: /send/ }).click();
+	await expect(chat.locator('.chat-nick.owner')).toContainText('<swyx>');
+	await expect(chat.locator('.chat-nick.owner')).toHaveCSS('color', 'rgb(255, 209, 102)');
+	await expect(chat.locator('.chat-nick').first()).not.toHaveCSS('color', 'rgb(255, 209, 102)');
+	await expect
+		.poll(() => page.evaluate(() => localStorage.getItem('swyx:chat:nick:v1')))
+		.toBeNull();
+});

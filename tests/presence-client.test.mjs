@@ -110,6 +110,8 @@ test('named readers are validated and leave by their ephemeral socket ID', () =>
 	assert.equal(parsePresenceFrame([1, 'u', 'abc123', 'page:home', 'x'.repeat(25)]), null);
 	assert.equal(nicknameFrame('  Ada  '), '[1,"n","Ada"]');
 	assert.equal(nicknameFrame(''), null);
+	assert.equal(nicknameFrame('swyx-test-only'), null);
+	assert.equal(parsePresenceFrame([1, 'u', 'abc123', 'page:home', 's.w.y.x']), null);
 	assert.deepEqual(parsePresenceFrame([1, 'z', '00000000-0000-4000-8000-000000000001']), {
 		type: 'chatNotice',
 		id: '00000000-0000-4000-8000-000000000001'

@@ -463,3 +463,40 @@ test('sitewide frames preserve validated keys and trim public titles to the fram
 		console.warn = oldWarn;
 	}
 });
+
+test('only a signed owner session can claim the gold roster name, including in snapshots', async () => {
+	const { issueOwnerToken, validOwnerToken } = await import('../workers/presence/owner.js');
+	const env = { CHAT_OWNER_HANDLE: 'swyx-test-only', CHAT_OWNER_SIGNING_KEY: 'test-signing-key' };
+	const token = issueOwnerToken(env, env.CHAT_OWNER_HANDLE);
+	assert.ok(!validOwnerToken({ ...env, CHAT_OWNER_HANDLE: 'rotated' }, token));
+	assert.ok(!validOwnerToken(env, token.replace(/^\d{13}/, '1000000000000')));
+	const fixture = setup();
+	const ctx = new FakeContext();
+	const oldWarn = console.warn;
+	console.warn = () => {};
+	try {
+		let room = new PresenceRoom(ctx, env);
+		const sender = (await fixture.connect(room, 'page:home')).socket;
+		const reader = (await fixture.connect(room, 'page:about')).socket;
+		const id = sender.deserializeAttachment().id;
+		room.webSocketMessage(
+			sender,
+			JSON.stringify([1, 'o', token.slice(0, -1) + (token.endsWith('a') ? 'b' : 'a')])
+		);
+		assert.ok(!sender.deserializeAttachment().owner);
+		room.webSocketMessage(sender, JSON.stringify([1, 'o', token]));
+		assert.deepEqual(framesOf(reader, 'u').at(-1), [1, 'u', id, 'page:home', 'swyx', true]);
+		assert.ok(!JSON.stringify([sender.deserializeAttachment(), reader.frames]).includes(token));
+		room = new PresenceRoom(ctx, env);
+		const next = (await fixture.connect(room, 'page:home')).socket;
+		assert.deepEqual(
+			framesOf(next, 'u').find((row) => row[2] === id),
+			[1, 'u', id, 'page:home', 'swyx', true]
+		);
+		room.webSocketMessage(sender, JSON.stringify([1, 'n', 'Ada']));
+		assert.deepEqual(framesOf(reader, 'u').at(-1), [1, 'u', id, 'page:home', 'Ada']);
+	} finally {
+		fixture.restore();
+		console.warn = oldWarn;
+	}
+});

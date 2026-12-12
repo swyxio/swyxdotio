@@ -36,7 +36,7 @@ function roomHarness(limiter = { limit: async () => ({ success: true }) }) {
 			sql: {
 				exec(statement, ...params) {
 					const prepared = db.prepare(statement);
-					if (/^\s*select/i.test(statement)) {
+					if (/^\s*(select|pragma)/i.test(statement)) {
 						const rows = prepared.all(...params);
 						return { toArray: () => rows, one: () => rows[0] };
 					}
@@ -279,4 +279,129 @@ test('shared-key message limits survive reconnecting; malformed frame floods clo
 	const spammer = socket();
 	for (let i = 0; i < 11; i++) await room.webSocketMessage(spammer, 'bad');
 	assert.equal(spammer.closed.code, 1008);
+});
+
+test('reserved names are rejected even on direct sockets, without a configured secret or a cooldown', async () => {
+	const h = roomHarness();
+	const sender = socket();
+	const reader = socket();
+	h.peers.push(sender, reader);
+	const room = new ChatRoom(h.ctx, h.env);
+	for (const nick of [
+		'swyx',
+		'real_SWyX99',
+		's.w-y_x',
+		'Śẃŷẍ',
+		'ｓｗｙｘ',
+		'ѕԝух',
+		's\u200bw y x',
+		'sㅤw5yx',
+		'$w¥×',
+		'🇸🇼🇾🇽',
+		's\\/\\/yx',
+		'5wyyx',
+		'svvyx'
+	]) {
+		const attempt = socket();
+		await room.webSocketMessage(attempt, frame('blocked', nick, 'hello'));
+		assert.equal(attempt.frames.at(-1).code, 'reserved_nick', nick);
+		assert.equal(attempt.frames.at(-1).requestId, 'blocked');
+		assert.equal(attempt.deserializeAttachment().lastMessageAt, 0);
+	}
+	assert.equal(reader.frames.length, 0);
+	assert.equal(h.nextAlarm, null);
+	assert.equal(h.db.prepare('SELECT COUNT(*) AS n FROM chat_messages').get().n, 0);
+	await room.webSocketMessage(
+		sender,
+		JSON.stringify({
+			type: 'message',
+			requestId: 'guest',
+			nick: 'Swyft',
+			text: 'hi swyx',
+			owner: true,
+			is_owner: 1
+		})
+	);
+	assert.equal(reader.frames[0].message.nick, 'Swyft');
+	assert.equal(reader.frames[0].message.owner, false);
+});
+
+test('only an exact secret grants the alias, including after hibernation with pre-existing history', async () => {
+	const h = roomHarness();
+	h.db.exec(
+		'CREATE TABLE chat_messages (id TEXT PRIMARY KEY, nick TEXT NOT NULL, text TEXT NOT NULL, created_at INTEGER NOT NULL)'
+	);
+	h.db
+		.prepare('INSERT INTO chat_messages VALUES (?, ?, ?, ?)')
+		.run('old', 'swyx', 'old message', Date.now() - 1000);
+	const secret = 'swyx-test-only';
+	h.env.CHAT_OWNER_HANDLE = secret;
+	h.env.CHAT_OWNER_SIGNING_KEY = 'test-signing-key';
+	const sender = socket();
+	const reader = socket();
+	h.peers.push(sender, reader);
+	let room = new ChatRoom(h.ctx, h.env);
+	for (const nick of [secret.toUpperCase(), secret + ' ', ' ' + secret, 'swyx', secret + '1']) {
+		await room.webSocketMessage(sender, frame('invalid', nick, 'no'));
+		assert.equal(sender.frames.at(-1).code, 'reserved_nick');
+	}
+	await room.webSocketMessage(
+		sender,
+		JSON.stringify({
+			type: 'message',
+			requestId: 'owner',
+			ownerHandle: secret,
+			text: 'hello'
+		})
+	);
+	assert.equal(sender.frames.at(-1).type, 'ack');
+	const live = reader.frames[0].message;
+	assert.equal(live.nick, 'swyx');
+	assert.equal(live.owner, true);
+	assert.deepEqual(
+		{ ...h.db.prepare('SELECT nick, is_owner FROM chat_messages WHERE id = ?').get(live.id) },
+		{ nick: 'swyx', is_owner: 1 }
+	);
+	assert.ok(
+		!JSON.stringify([sender.frames, reader.frames, sender.deserializeAttachment()]).includes(secret)
+	);
+
+	room = new ChatRoom(h.ctx, h.env);
+	const [old, replayed] = room.recentMessages();
+	assert.equal(old.nick, 'guest');
+	assert.equal(old.owner, false);
+	assert.deepEqual(replayed, live);
+});
+
+test('private verification grants a time-limited token without posting, storing, or notifying', async () => {
+	const h = roomHarness();
+	const room = new ChatRoom(h.ctx, h.env);
+	const sender = socket();
+	const reader = socket();
+	h.peers.push(sender, reader);
+	h.env.CHAT_OWNER_HANDLE = 'swyx-test-only';
+	h.env.CHAT_OWNER_SIGNING_KEY = 'test-signing-key';
+	await room.webSocketMessage(
+		sender,
+		JSON.stringify({ type: 'identify', requestId: 'login', ownerHandle: h.env.CHAT_OWNER_HANDLE })
+	);
+	const { ownerToken } = sender.frames[0];
+	assert.match(ownerToken, /^\d{13}\.[a-f0-9]{64}$/);
+	assert.equal(reader.frames.length, 0);
+	assert.equal(h.nextAlarm, null);
+	assert.deepEqual(room.recentMessages(), []);
+	const post = (token) =>
+		JSON.stringify({ type: 'message', requestId: 'post', ownerToken: token, text: 'hello' });
+	await room.webSocketMessage(sender, post(ownerToken + '0'));
+	assert.equal(sender.frames.at(-1).code, 'reserved_nick');
+	await room.webSocketMessage(sender, post(ownerToken));
+	assert.equal(reader.frames[0].message.owner, true);
+	assert.equal(reader.frames[0].message.nick, 'swyx');
+	assert.ok(
+		!JSON.stringify([
+			reader.frames,
+			room.recentMessages(),
+			sender.deserializeAttachment()
+		]).includes(ownerToken)
+	);
 });

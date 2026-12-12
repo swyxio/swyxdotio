@@ -3,7 +3,12 @@
 	import { SvelteSet } from 'svelte/reactivity';
 	import { resolve } from '$app/paths';
 	import { PRESENCE_REACTIONS } from '$lib/presence-client';
-	import { normalizePresenceNick } from '$lib/presence-contracts';
+	import {
+		CHAT_NICK_LIMIT,
+		OWNER_NICK,
+		isReservedChatNick,
+		normalizeGuestNick
+	} from '$lib/chat-nick';
 
 	/** @type {boolean} */
 	export let collapsed = false;
@@ -11,6 +16,7 @@
 	export let allowSidebar = true;
 	/** @type {string} */
 	export let nick = '';
+	export let ownerToken = '';
 	/** @type {import('$lib/presence-client').PresenceSummary} */
 	export let presence = {
 		pageKey: null,
@@ -30,13 +36,13 @@
 	/** @type {(id: string, pageKey: string) => void} */
 	export let onFollowReader = () => {};
 
-	/** @typedef {{ id: string, nick: string, text: string, createdAt: number }} ChatMessage */
+	/** @typedef {{ id: string, nick: string, owner?: boolean, text: string, createdAt: number }} ChatMessage */
 	/** @typedef {{ x: number, y: number, width: number, height: number }} Geometry */
 	/** @type {ChatMessage[]} */
 	let messages = [];
 	/** @type {WebSocket | null} */
 	let socket = null;
-	/** @type {{ requestId: string, nick: string, text: string } | null} */
+	/** @type {{ requestId: string, text: string | null } | null} */
 	let pending = null;
 	/** @type {HTMLButtonElement | undefined} */
 	let launcher;
@@ -57,7 +63,10 @@
 	let ready = false;
 	let status = 'Connecting';
 	let error = '';
-	let nickSaveTimer = 0;
+	// Only a confirmed guest nick or a signed proof leaves this component.
+	let nickDraft = '';
+	let privateNick = false;
+	let expiryOwnerTimer = 0;
 	let draft = '';
 	const quickMessages = [
 		{ label: '👋 intro', text: "hey everyone, i'm from ___ 👋" },
@@ -371,10 +380,21 @@
 			}
 		} else if (frame.type === 'ack' && pending && frame.requestId === pending.requestId) {
 			if (draft.trim() === pending.text) draft = '';
+			if (typeof frame.ownerToken === 'string') {
+				ownerToken = frame.ownerToken;
+				nickDraft = OWNER_NICK;
+				privateNick = false;
+				window.clearTimeout(expiryOwnerTimer);
+				expiryOwnerTimer = window.setTimeout(
+					clearIdentity,
+					Math.max(0, Number(ownerToken.split('.')[0]) - Date.now())
+				);
+			}
 			pending = null;
 			error = '';
 		} else if (frame.type === 'error' && typeof frame.message === 'string') {
 			if (!frame.requestId || frame.requestId === pending?.requestId) pending = null;
+			if (frame.code === 'reserved_nick' && ownerToken) clearIdentity();
 			error = frame.message;
 		}
 	}
@@ -488,18 +508,25 @@
 	/** @param {SubmitEvent} event */
 	function sendMessage(event) {
 		event.preventDefault();
-		const cleanNick = nick.trim();
-		const cleanText = draft.trim();
-		if (!cleanNick || !cleanText || pending || socket?.readyState !== WebSocket.OPEN) return;
-		const requestId = `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`;
-		pending = { requestId, nick: cleanNick, text: cleanText };
+		if (draft.trim()) submitChat(draft.trim());
+	}
+
+	/** @param {string | null} text */
+	function submitChat(text) {
+		if (!nickDraft.trim() || pending || socket?.readyState !== WebSocket.OPEN) return;
+		if (text === null && !privateNick) return;
+		commitGuest();
+		const requestId = crypto.randomUUID();
+		pending = { requestId, text };
 		error = '';
-		try {
-			localStorage.setItem('swyx:chat:nick:v1', cleanNick);
-		} catch {
-			// The nickname still applies for this visit.
-		}
-		socket.send(JSON.stringify({ type: 'message', requestId, nick: cleanNick, text: cleanText }));
+		const identity = ownerToken
+			? { ownerToken }
+			: privateNick
+				? { ownerHandle: nickDraft }
+				: { nick };
+		socket.send(
+			JSON.stringify({ type: text === null ? 'identify' : 'message', requestId, ...identity, text })
+		);
 	}
 
 	/** @param {KeyboardEvent} event */
@@ -569,17 +596,46 @@
 		return new Date(timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 	}
 
-	function rememberNick() {
-		window.clearTimeout(nickSaveTimer);
-		nickSaveTimer = window.setTimeout(() => {
-			const clean = normalizePresenceNick(nick);
-			try {
-				if (clean) localStorage.setItem('swyx:chat:nick:v1', clean);
-				else if (!nick.trim()) localStorage.removeItem('swyx:chat:nick:v1');
-			} catch {
-				// The nickname still applies for this visit.
-			}
-		}, 500);
+	/** @param {Event} event */
+	function editNick(event) {
+		nickDraft = /** @type {HTMLInputElement} */ (event.currentTarget).value;
+		// Once private, deleting a prefix must never publish the remainder.
+		privateNick = !!nickDraft && (privateNick || isReservedChatNick(nickDraft));
+		if (privateNick || !nickDraft) setGuest('');
+		error = '';
+	}
+
+	/** @param {string} value */
+	function setGuest(value) {
+		nick = normalizeGuestNick(value) || '';
+		try {
+			if (nick) localStorage.setItem('swyx:chat:nick:v1', nick);
+			else localStorage.removeItem('swyx:chat:nick:v1');
+		} catch {
+			// Guest nicknames also work without browser storage.
+		}
+	}
+
+	function commitGuest() {
+		if (!privateNick && !ownerToken) setGuest(nickDraft);
+	}
+
+	function clearIdentity() {
+		window.clearTimeout(expiryOwnerTimer);
+		ownerToken = '';
+		nickDraft = '';
+		privateNick = false;
+		setGuest('');
+		error = '';
+	}
+
+	/** @param {KeyboardEvent} event */
+	function nickKeydown(event) {
+		if (event.key !== 'Enter' || event.isComposing) return;
+		event.preventDefault();
+		if (privateNick) submitChat(null);
+		else commitGuest();
+		composer?.focus();
 	}
 
 	onMount(() => {
@@ -587,13 +643,16 @@
 		collapsed = !wideLayout || !allowSidebar;
 		preferredGeometry = loadGeometry(wideLayout);
 		try {
-			nick = localStorage.getItem('swyx:chat:nick:v1') || '';
+			nickDraft = normalizeGuestNick(localStorage.getItem('swyx:chat:nick:v1')) || '';
 		} catch {
 			// Guest nicknames also work without browser storage.
 		}
 		geometry = restoreGeometry(preferredGeometry);
-		if (!nick) nick = `reader${Math.floor(1000 + Math.random() * 9000)}`;
-		rememberNick();
+		if (ownerToken) nickDraft = OWNER_NICK;
+		else {
+			if (!nickDraft) nickDraft = `reader${Math.floor(1000 + Math.random() * 9000)}`;
+			commitGuest();
+		}
 		ready = true;
 		if (!collapsed) connect();
 		const onVisibility = () => {
@@ -616,7 +675,8 @@
 		window.visualViewport?.addEventListener('resize', syncViewport);
 		window.visualViewport?.addEventListener('scroll', syncViewport);
 		return () => {
-			window.clearTimeout(nickSaveTimer);
+			window.clearTimeout(expiryOwnerTimer);
+			ownerToken = '';
 			destroyed = true;
 			disconnect();
 			window.clearTimeout(expiryTimer);
@@ -710,8 +770,8 @@
 					<summary aria-label="Chat information" title="Chat information">⋯</summary>
 					<div class="chat-notice-menu">
 						<p>
-							Public chat. Nicknames are unverified and visible with your page. Messages disappear
-							after 48 hours. Backups may persist up to 30 days.
+							Public chat. Gold marks the site owner. Other nicknames are unverified and visible
+							with your page. Messages disappear after 48 hours. Backups may persist up to 30 days.
 						</p>
 						<label><input type="checkbox" bind:checked={showTimestamps} /> Show timestamps</label>
 					</div>
@@ -755,6 +815,7 @@
 															{#if index > 0},
 															{/if}<a
 																href={resolve(/** @type {`/${string}`} */ (item.path || '/'))}
+																class:owner={reader.nick === OWNER_NICK}
 																aria-label={`Find ${reader.nick} on ${item.title || item.path}`}
 																title={`Find ${reader.nick} on this page`}
 																on:click={(event) => followReader(event, reader.id, item.key)}
@@ -771,8 +832,8 @@
 								{/if}
 							{/if}
 							<p>
-								Your nickname and current public page are visible to other readers. Nicknames are
-								unverified; counts are connected tabs.
+								Your nickname and current public page are visible to other readers. Gold marks the
+								site owner. Counts are connected tabs.
 							</p>
 							<div class="reader-reactions" aria-label="Wave to readers on this page">
 								{#each PRESENCE_REACTIONS as reaction (reaction)}
@@ -839,6 +900,7 @@
 															{#if index > 0},
 															{/if}<a
 																href={resolve(/** @type {`/${string}`} */ (item.path || '/'))}
+																class:owner={reader.nick === OWNER_NICK}
 																aria-label={`Find ${reader.nick} on ${item.title || item.path}`}
 																title={`Find ${reader.nick} on this page`}
 																on:click={(event) => followReader(event, reader.id, item.key)}
@@ -895,7 +957,11 @@
 										<time datetime={new Date(message.createdAt).toISOString()}
 											>{formatTime(message.createdAt)}</time
 										>
-										<span class="chat-nick">&lt;{message.nick}&gt;</span>
+										<span class="chat-nick" class:owner={message.owner === true}
+											>{#if message.owner === true}<span class="visually-hidden"
+													>Site owner
+												</span>{/if}&lt;{message.nick}&gt;</span
+										>
 										<span class="chat-text">{message.text}</span>
 									</div>
 								{/each}
@@ -903,16 +969,40 @@
 						</div>
 					</div>
 					<form class="chat-form" bind:this={form} on:submit={sendMessage}>
-						<label class="nick-field"
-							>nick <input
-								aria-label="Nickname (unverified)"
-								bind:value={nick}
-								on:input={rememberNick}
-								maxlength="24"
+						<div class="nick-field">
+							<label for="chat-nick">nick</label>
+							<input
+								id="chat-nick"
+								aria-label={ownerToken ? 'Nickname (site owner)' : 'Nickname (unverified)'}
+								value={nickDraft}
+								on:input={editNick}
+								on:blur={commitGuest}
+								on:keydown={nickKeydown}
+								maxlength={CHAT_NICK_LIMIT}
+								readonly={!!ownerToken || !!pending}
+								class:owner={!!ownerToken}
 								required
-								autocomplete="nickname"
-							/></label
-						>
+								type={privateNick ? 'password' : 'text'}
+								autocomplete="off"
+								autocapitalize="none"
+								spellcheck="false"
+							/>
+							{#if privateNick}
+								<button
+									type="button"
+									on:click={() => submitChat(null)}
+									disabled={!!pending || status !== 'Connected'}>verify</button
+								>
+							{/if}
+							{#if privateNick || ownerToken}
+								<button
+									type="button"
+									on:click={clearIdentity}
+									disabled={!!pending}
+									aria-label="Clear private nickname">×</button
+								>
+							{/if}
+						</div>
 						{#if !draft}
 							<div class="quick-messages" role="group" aria-label="Quick messages">
 								{#each quickMessages as message (message.label)}
@@ -938,11 +1028,17 @@
 						>
 						<div class="chat-actions">
 							{#if pending || draft.length >= 400}
-								<span>{pending ? 'Sending…' : `${draft.length}/500`}</span>
+								<span
+									>{pending
+										? pending.text === null
+											? 'Verifying…'
+											: 'Sending…'
+										: `${draft.length}/500`}</span
+								>
 							{/if}
 							<button
 								type="submit"
-								disabled={status !== 'Connected' || !!pending || !nick.trim() || !draft.trim()}
+								disabled={status !== 'Connected' || !!pending || !nickDraft.trim() || !draft.trim()}
 								>send ↵</button
 							>
 						</div>
@@ -1278,6 +1374,12 @@
 		color: #b8e5bb;
 		font: 700 0.8rem/1.4 var(--font-mono);
 	}
+	.chat-nick.owner,
+	.nick-field input.owner,
+	.reader-pages .reader-names a.owner,
+	.chat-reading .chat-reading-names a.owner {
+		color: #ffd166;
+	}
 	.chat-text {
 		white-space: pre-wrap;
 	}
@@ -1300,6 +1402,12 @@
 		gap: 0.5rem;
 		color: var(--chat-muted);
 		font-size: 0.8rem;
+	}
+	.nick-field button {
+		color: #ffd166;
+		text-decoration: underline;
+		min-height: 32px;
+		cursor: pointer;
 	}
 	.quick-messages {
 		display: flex;
