@@ -1,0 +1,171 @@
+import { tokenizer } from '@orama/orama/components';
+import type { ParsedQuery } from '../search-filters.ts';
+import { createIdeasSearchSnippet } from '../ideas-search-snippet.js';
+import { SEARCH_STOP_WORDS } from '../search-terms.js';
+import { normalizeSearch, type SearchResult } from '../site-search.js';
+import type { createSearchIndex } from './site-search.js';
+import { constraints, lexicalHits, mismatches } from './search-matching.ts';
+
+type Catalog = ReturnType<typeof createSearchIndex>;
+type Passage = Catalog['passages'][number];
+export type AssistantSource = {
+	id: number;
+	title: string;
+	url: string;
+	section: string;
+	text: string;
+};
+
+const maxSources = 4;
+const maxPerArticle = 2;
+const encoder = new TextEncoder();
+function truncate(text: string, maxBytes: number) {
+	while (encoder.encode(text).length > maxBytes)
+		text = text.slice(0, Math.floor(text.length * 0.9));
+	return text;
+}
+
+// Stemming is only for recognizing titles and headings. Literal filters still use the original text.
+const english = tokenizer.createTokenizer({
+	stemming: true,
+	stopWords: [...SEARCH_STOP_WORDS],
+	allowDuplicates: true
+});
+function terms(text: string) {
+	// Don't retain arbitrary user queries in the tokenizer's normalization cache.
+	return english.tokenize(normalizeSearch(text), undefined, undefined, false);
+}
+
+function headingWords(text: string) {
+	return terms(text.replace(/\b(?:choose|choosing|select|selecting)\b/gi, 'pick'));
+}
+
+function phraseStart(question: string[], phrase: string[]) {
+	if (phrase.length < 2 || phrase.length > question.length) return -1;
+	return question.findIndex((_, i) => phrase.every((word, j) => question[i + j] === word));
+}
+
+// Cache only catalog data. A new index supplies new record identities.
+const titles = new WeakMap<SearchResult, string[]>();
+function titleTerms(record: SearchResult) {
+	const cached = titles.get(record);
+	if (cached) return cached;
+	const words = terms(record.title);
+	titles.set(record, words);
+	return words;
+}
+
+function comparisonParts(text: string) {
+	const comparison =
+		text.match(
+			/^(?:compare|contrast|(?:what(?:'s| is) the )?difference between)\s+(.+?)\s+(?:and|with|versus|vs\.?)\s+([^?!.]+)/i
+		) ?? text.match(/^(.+?)\s+(?:versus|vs\.?)\s+([^?!.]+)/i);
+	return comparison ? comparison.slice(1, 3) : [text];
+}
+
+// Prefer the longest non-overlapping titles, in reading order. When only one
+// title is known, a comparison can still name a second, unnamed subject.
+function subjects(catalog: Catalog, text: string) {
+	const question = terms(text);
+	const mentions = [];
+	for (const record of catalog.records) {
+		if (record.type !== 'article') continue;
+		const title = titleTerms(record);
+		const start = phraseStart(question, title);
+		if (start >= 0) mentions.push({ record, start, end: start + title.length });
+	}
+	mentions.sort((a, b) => a.start - b.start || b.end - a.end);
+	const first = mentions[0];
+	if (!first) return comparisonParts(text).map((text) => ({ text, record: undefined }));
+	const second = mentions.find((m) => m.start >= first.end);
+	if (second) return [first, second].map(({ record }) => ({ text: record.title, record }));
+	return comparisonParts(text).map((part) => ({
+		text: part,
+		record: phraseStart(terms(part), titleTerms(first.record)) >= 0 ? first.record : undefined
+	}));
+}
+
+const referenceHeading = /^(related links|references|further references|resources|links)$/i;
+function rankedPassages(catalog: Catalog, query: ParsedQuery) {
+	const allowed = constraints(catalog, query);
+	const eligible = (p: Passage) =>
+		p.record.type === 'article' &&
+		!p.metadata &&
+		p.text.length >= 40 &&
+		allowed.document(p.record) &&
+		allowed.passage(p) &&
+		!mismatches(p.record, query.filters).length;
+	const groups = subjects(catalog, query.text);
+	const lists = groups.map(({ text, record }) => {
+		// Only constrain a comparison side to its named article. A standalone
+		// question can have a better section match than a generic title.
+		const required = groups.length > 1 ? record : undefined;
+		const hits = lexicalHits(catalog, text, true)
+			.map((hit) => catalog.passages[Number(hit.id)])
+			.filter((p) => (!required || p.record === required) && eligible(p));
+		const words = headingWords(text);
+		const candidates = new Set(hits.map((p) => p.record));
+		for (const candidate of [...candidates].slice(0, maxSources)) {
+			const heading = catalog.byRecord
+				.get(candidate)
+				?.find((p) => p.heading && phraseStart(words, headingWords(p.heading)) >= 0 && eligible(p));
+			if (heading) return [heading, ...hits];
+		}
+		if (!record || hits[0]?.record === record) return hits;
+		// A stemmed title can match even if the literal search missed its body.
+		const named = candidates.has(record)
+			? hits.filter((p) => p.record === record)
+			: (catalog.byRecord.get(record) ?? []).filter(eligible);
+		return [...named, ...hits];
+	});
+
+	// Interleave the two rankings so one article can't consume both initial slots.
+	const ranked = new Set<Passage>();
+	for (let i = 0; lists.some((list) => i < list.length); i++) {
+		for (const list of lists) if (list[i]) ranked.add(list[i]);
+	}
+	const substantive = [...ranked].filter((p) => !referenceHeading.test(p.heading));
+	return { passages: substantive.length ? substantive : ranked, allowed };
+}
+
+// Reserve room for the matching words even when the section lead is long.
+function excerpt(passage: Passage, lead: Passage | undefined, query: ParsedQuery, budget: number) {
+	const prefix =
+		lead && lead !== passage ? truncate(lead.text, Math.floor(budget * 0.65)) + '\n…\n' : '';
+	const available = budget - encoder.encode(prefix).length;
+	const text = passage.text;
+	if (encoder.encode(text).length <= available) return prefix + text;
+	const snippet = createIdeasSearchSnippet(text, query.phrases[0] || query.text, available);
+	const match = snippet.find((part) => part.matched);
+	const start = truncate(text, available);
+	if (!match || start.includes(match.text)) return prefix + start;
+	return prefix + truncate(snippet.map((part) => part.text).join(''), available);
+}
+
+export function retrieveAssistantSources(catalog: Catalog, query: ParsedQuery) {
+	const { passages, allowed } = rankedPassages(catalog, query);
+	const sources: AssistantSource[] = [];
+	const documents = new Map<string, number>();
+	let remaining = 4000;
+	for (const passage of passages) {
+		if (sources.length >= maxSources || remaining < 100) break;
+		const { record, anchor } = passage;
+		const count = documents.get(record.id) || 0;
+		if (count >= maxPerArticle) continue;
+		documents.set(record.id, count + 1);
+		const lead = catalog.byRecord
+			.get(record)
+			?.find((p) => p.anchor === anchor && !p.metadata && allowed.passage(p));
+		const text = excerpt(passage, lead, query, Math.min(1200, remaining));
+		remaining -= encoder.encode(text).length;
+		sources.push({
+			id: sources.length + 1,
+			title: truncate(record.title, 160),
+			url:
+				anchor && record.url.startsWith('/') ? record.url.split('#')[0] + '#' + anchor : record.url,
+			section: truncate(passage.heading, 160),
+			text
+		});
+	}
+	return sources;
+}

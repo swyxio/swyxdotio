@@ -95,39 +95,17 @@ export function projectSearchCatalog(items, redirects = /** @type {[string,strin
 	}
 	return records;
 }
-/** @type {ReturnType<typeof createSearchIndex> & {key:string} | undefined} */
-let index;
-/** @param {SearchResult[]} records @param {Record<string,any>[]} [items] */
-export function createSearchIndex(records, items = []) {
-	const engine = create({
-		schema: {
-			title: 'string',
-			heading: 'string',
-			body: 'string',
-			topics: 'string',
-			path: 'string'
-		},
-		components: {
-			tokenizer: {
-				language: 'english',
-				tokenize: (text) => normalizeSearch(text).match(/[\p{L}\p{N}]+/gu) || []
-			}
-		}
-	});
-	/** @type {{id:string,record:SearchResult,text:string,heading:string,anchor:string,searchable:string,metadata:boolean}[]} */
+/** @typedef {{id:string,record:SearchResult,text:string,heading:string,anchor:string,searchable:string,metadata:boolean}} Passage */
+/** @param {SearchResult[]} records @param {Map<string,string>} articles */
+function buildPassages(records, articles) {
+	/** @type {Passage[]} */
 	const passages = [];
+	/** @type {Map<SearchResult, typeof passages>} */
+	const byRecord = new Map();
 	for (const record of records) {
-		const item =
-			record.type === 'article'
-				? items.find(
-						(item) =>
-							!item.isPrivate &&
-							item.category !== 'talk' &&
-							item.category !== 'podcast' &&
-							item.slug === record.slug
-					)
-				: null;
-		const body = item?.content ? searchPassages(item.content) : [];
+		const start = passages.length;
+		const markdown = record.type === 'article' ? articles.get(record.slug ?? '') : undefined;
+		const body = markdown ? searchPassages(markdown) : [];
 		for (const [index, passage] of [
 			{ text: record.snippet, heading: '', anchor: '' },
 			...body
@@ -142,17 +120,83 @@ export function createSearchIndex(records, items = []) {
 					[record.title, ...record.tags, passage.heading, passage.text].join('\n')
 				)
 			});
-			insert(engine, {
-				id,
-				title: record.title,
-				heading: passage.heading,
-				body: passage.text,
-				topics: record.tags.join(' '),
-				path: record.url
-			});
 		}
+		byRecord.set(record, passages.slice(start));
 	}
-	return { records, engine, passages };
+	return { passages, byRecord };
+}
+
+/** @param {Passage[]} passages */
+function buildEngine(passages) {
+	const engine = create({
+		sort: { enabled: false },
+		schema: {
+			title: 'string',
+			heading: 'string',
+			body: 'string',
+			topics: 'string',
+			path: 'string'
+		},
+		components: {
+			tokenizer: {
+				language: 'english',
+				// Match Orama's default deduplication while preserving Unicode words.
+				tokenize: (text) => [...new Set(normalizeSearch(text).match(/[\p{L}\p{N}]+/gu))]
+			}
+		}
+	});
+
+	for (const { id, record, heading, text } of passages)
+		insert(engine, {
+			id,
+			title: record.title,
+			heading,
+			body: text,
+			topics: record.tags.join(' '),
+			path: record.url
+		});
+	return engine;
+}
+
+/** @type {ReturnType<typeof createSearchIndex> & {key:string} | undefined} */
+let index;
+/** @param {SearchResult[]} records @param {Record<string,any>[]} [items] */
+export function createSearchIndex(records, items = []) {
+	// Snapshot public Markdown only. Browsing facets needs neither parsing nor a full-text index.
+	/** @type {Map<string,string>} */
+	const articles = new Map();
+	for (const item of items) {
+		if (
+			!item.isPrivate &&
+			item.category !== 'talk' &&
+			item.category !== 'podcast' &&
+			!articles.has(item.slug)
+		)
+			articles.set(item.slug, item.content || '');
+	}
+	/** @type {ReturnType<typeof buildPassages> | undefined} */
+	let body;
+	/** @type {ReturnType<typeof buildEngine> | undefined} */
+	let engine;
+	function getBody() {
+		if (!body) {
+			body = buildPassages(records, articles);
+			articles.clear();
+		}
+		return body;
+	}
+	return {
+		records,
+		get passages() {
+			return getBody().passages;
+		},
+		get byRecord() {
+			return getBody().byRecord;
+		},
+		get engine() {
+			return (engine ??= buildEngine(getBody().passages));
+		}
+	};
 }
 /** @param {SearchResult[]} records @param {Record<string,any>[]} [items] */
 export function cachedSearchIndex(records, items = []) {
@@ -160,7 +204,8 @@ export function cachedSearchIndex(records, items = []) {
 		records,
 		items.filter((i) => !i.isPrivate).map((i) => [i.slug, i.content])
 	]);
-	if (!index || index.key !== key) index = { key, ...createSearchIndex(records, items) };
+	if (!index || index.key !== key)
+		index = Object.assign(createSearchIndex(records, items), { key });
 	return index;
 }
 /** @param {URLSearchParams} params */

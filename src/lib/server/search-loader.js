@@ -9,20 +9,19 @@ import {
 	parseSearchRedirects
 } from './site-search.js';
 const redirects = parseSearchRedirects(redirectSource);
-/** @type {Promise<import('../types').ContentItem[]> | undefined} */
+/** @type {Promise<ReturnType<typeof cachedSearchIndex>> | undefined} */
 let pending;
 /** Public server-only catalog, shared by keyword search and the assistant.
  * @param {typeof globalThis.fetch} fetch @param {App.Platform | undefined} platform */
 export async function loadSearchCatalog(fetch, platform) {
 	// Always consult the established loader lifecycle, including KV generations and expiry.
 	// Concurrent calls share the load; a failed load is never retained as an index promise.
-	if (!pending)
-		pending = listAllContent(fetch, platform).finally(() => {
+	pending ??= listAllContent(fetch, platform)
+		.then((items) => cachedSearchIndex(projectSearchCatalog(items, redirects), items))
+		.finally(() => {
 			pending = undefined;
 		});
-	const items = await pending;
-	const records = projectSearchCatalog(items, redirects);
-	return cachedSearchIndex(records, items);
+	return pending;
 }
 /** @param {typeof globalThis.fetch} fetch @param {App.Platform | undefined} platform @param {ReturnType<import('./site-search.js').parseSearchParams>} params */
 export async function loadSiteSearch(fetch, platform, params) {

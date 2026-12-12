@@ -162,22 +162,67 @@ test('empty shortcuts, live counts and date operators work on both surfaces', as
 	await expect(dialog.locator('.search-result').first()).toBeVisible();
 });
 
-test('the assistant receives the whole filter expression and clears stale answers', async ({
-	page
-}) => {
-	const field = page.locator('#full-search');
-	await page.route('**/api/search/ask', (route) =>
-		route.fulfill({
-			contentType: 'text/event-stream',
-			body: 'event: token\ndata: {"text":"Evidence [1]"}\n\nevent: done\ndata: {"status":"complete"}\n\n'
-		})
-	);
-	const raw = '"learn in public" -crypto type:article after:2017';
-	await field.fill(raw);
-	const request = page.waitForRequest('**/api/search/ask');
-	await page.getByRole('button', { name: /Ask a question/ }).click();
-	expect((await request).postDataJSON()).toEqual({ q: raw });
-	await expect(page.getByText('Evidence [1]', { exact: true })).toBeVisible();
-	await page.locator('select[name=type]').selectOption('talk');
-	await expect(page.getByText('Evidence [1]', { exact: true })).toHaveCount(0);
-});
+for (const width of [375, 1200]) {
+	test(`assistant citations group sections and clear on edits at ${width}px`, async ({ page }) => {
+		await page.setViewportSize({ width, height: 780 });
+		const field = page.locator('#full-search');
+		const sources = [
+			{
+				id: 1,
+				title: 'Essay',
+				url: '/essay#one',
+				section: 'One',
+				preview: 'First supporting passage.'
+			},
+			{ id: 2, title: 'Essay', url: '/essay#two', section: 'Two', preview: 'Another section.' },
+			{
+				id: 3,
+				title: 'Essay',
+				url: '/essay#one',
+				section: 'One',
+				preview: 'More <b>plain text</b>.'
+			}
+		];
+		const events = [
+			['sources', { sources }],
+			['token', { text: 'Evidence [1, ' }],
+			['token', { text: '3] and more [2].' }],
+			['done', { status: 'complete' }]
+		];
+		await page.route('**/api/search/ask', (route) =>
+			route.fulfill({
+				contentType: 'text/event-stream',
+				body: events
+					.map(([name, data]) => `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`)
+					.join('')
+			})
+		);
+		const raw = '"learn in public" -crypto type:article after:2017';
+		await field.fill(raw);
+		const request = page.waitForRequest('**/api/search/ask');
+		await page.getByRole('button', { name: /Ask a question/ }).click();
+		expect((await request).postDataJSON()).toEqual({ q: raw });
+		const panel = page.getByRole('region', { name: 'Ask the notebook' });
+		await expect(panel.getByRole('link', { name: 'Source 1, Essay · One' })).toHaveAttribute(
+			'href',
+			'/essay#one'
+		);
+		await expect(panel.getByRole('link', { name: 'Source 2, Essay · Two' })).toHaveAttribute(
+			'href',
+			'/essay#two'
+		);
+		await expect(panel.locator('summary')).toHaveCount(2);
+		const toggle = panel.locator('summary').first();
+		await toggle.focus();
+		await toggle.press('Enter');
+		await expect(panel.getByText('First supporting passage.')).toBeVisible();
+		await expect(panel.getByText('More <b>plain text</b>.')).toBeVisible();
+		await expect(panel.getByRole('link', { name: 'Read Essay · One' })).toHaveAttribute(
+			'href',
+			'/essay#one'
+		);
+		expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+		await page.locator('select[name=type]').selectOption('talk');
+		await expect(panel.locator('details, .answer')).toHaveCount(0);
+	});
+}

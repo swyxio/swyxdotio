@@ -93,14 +93,6 @@
 			"count": 1
 		}
 	},
-	"src/components/SearchAssistant.svelte": {
-		"svelte/no-navigation-without-resolve": {
-			"count": 1
-		},
-		"svelte/require-each-key": {
-			"count": 1
-		}
-	},
 	"src/components/SearchDialog.svelte": {
 		"svelte/no-navigation-without-resolve": {
 			"count": 3
@@ -311,14 +303,6 @@
 	},
 	"src/lib/server/draw-creative-store.js": {
 		"no-control-regex": {
-			"count": 1
-		}
-	},
-	"src/lib/server/search-assistant.js": {
-		"no-constant-condition": {
-			"count": 1
-		},
-		"no-unused-vars": {
 			"count": 1
 		}
 	},

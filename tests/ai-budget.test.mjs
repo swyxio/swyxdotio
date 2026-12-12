@@ -7,7 +7,7 @@ import {
 	reserveEmbeddingBudget,
 	INPUT_RESERVATION_MICROS
 } from '../src/lib/server/search-embeddings.js';
-import { ASSISTANT_RESERVATION_MICROS } from '../src/lib/server/search-assistant.js';
+import { ASSISTANT_RESERVATION_MICROS } from '../src/lib/server/search-answer.js';
 
 test('answers and embeddings share existing spend and one atomic monthly gate', async () => {
 	const raw = new DatabaseSync(':memory:');

@@ -1,0 +1,45 @@
+name: Notebook search
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/search.yml'
+      - 'src/**/search*'
+      - 'src/**/site-search.js'
+      - 'src/components/Search*.svelte'
+      - 'src/routes/search/**'
+      - 'src/routes/api/search/**'
+      - 'tests/*search*'
+      - 'scripts/search-catalog.mjs'
+      - 'package*.json'
+      - '_redirects'
+      - '*.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: read
+
+jobs:
+  retrieval:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: node --test tests/*search*.test.mjs tests/ai-budget.test.mjs
+      - uses: actions/cache@v4
+        id: catalog
+        with:
+          path: test-results/search-catalog.json
+          key: public-search-v1-${{ github.sha }}
+      - if: steps.catalog.outputs.cache-hit != 'true'
+        run: npm run search:snapshot
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: npm run search:eval

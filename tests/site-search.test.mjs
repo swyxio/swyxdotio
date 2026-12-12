@@ -291,3 +291,27 @@ test('facet counts ignore their own choice, respect other filters and count each
 	assert.equal(hits.counts.before['2022'], 1);
 	assert.equal(hits.counts.source['example.com'], 1);
 });
+
+test('facet-only browsing never touches passages or the text index, and keyword requests share both', () => {
+	const items = [
+		{
+			title: 'Engine',
+			slug: 'engine',
+			content: 'Repeated repeated repeated content in the original public snapshot.'
+		}
+	];
+	const index = createSearchIndex(projectSearchCatalog(items), items);
+	const browsing = new Proxy(index, {
+		get(target, key) {
+			assert.equal(key, 'records');
+			return target[key];
+		}
+	});
+	assert.ok(searchCatalog(browsing, parseSearchParams(new URLSearchParams('type=article'))).total);
+	items[0].content = 'different text';
+	const params = parseSearchParams(new URLSearchParams('q=repeated'));
+	assert.equal(searchCatalog(index, params).total, 1);
+	assert.equal(index.engine, index.engine);
+	assert.equal(index.passages, index.passages);
+	assert.equal(index.byRecord.get(index.passages.at(-1).record).at(-1), index.passages.at(-1));
+});
