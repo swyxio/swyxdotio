@@ -223,9 +223,10 @@ async function queryVector(env, q) {
 }
 /** Provider/index/budget failure leaves the complete BM25 engine available.
  * @param {Catalog} catalog @param {App.Platform|undefined} platform @param {string} q
+ * @param {number} [deadlineMs]
  * @returns {Promise<{id:string,score:number}[]|null>}
  */
-export async function semanticMatches(catalog, platform, q) {
+export async function semanticMatches(catalog, platform, q, deadlineMs = 900) {
 	const env = platform?.env;
 	if (!q || !env?.AI || !env.READ_COUNTERS) return null;
 	let timer;
@@ -255,7 +256,7 @@ export async function semanticMatches(catalog, platform, q) {
 			work,
 			/** @type {Promise<null>} */ (
 				new Promise((resolve) => {
-					timer = setTimeout(() => resolve(null), 900);
+					timer = setTimeout(() => resolve(null), deadlineMs);
 				})
 			)
 		]);

@@ -214,3 +214,43 @@ test('compressed vector snapshots preserve vectors, reject invalid models, and a
 		passage.id
 	);
 });
+
+test('a short search deadline cannot cut off an assistant sharing the same lookup', async () => {
+	const {
+		semanticMatches: lookup,
+		encodeVectorSnapshot,
+		embeddingKey,
+		embeddingText,
+		VECTOR_SNAPSHOT_KEY
+	} = await import('../src/lib/server/search-embeddings.js?independent-deadlines');
+	const items = [
+		{
+			title: 'Asking for help',
+			slug: 'help',
+			content: 'Ask a teammate after setting a personal time limit.'
+		}
+	];
+	const catalog = createSearchIndex(projectSearchCatalog(items), items);
+	const passage = catalog.passages.at(-1);
+	const vector = [127, ...Array(383).fill(0)];
+	const snapshot = encodeVectorSnapshot(new Map([[embeddingKey(embeddingText(passage)), vector]]));
+	const gate = Promise.withResolvers();
+	let reads = 0;
+	const env = {
+		AI: {},
+		READ_COUNTERS: {},
+		CONTENT_MANIFEST: {
+			async get(key) {
+				if (key === VECTOR_SNAPSHOT_KEY) return snapshot;
+				reads++;
+				return gate.promise;
+			}
+		}
+	};
+	const short = lookup(catalog, { env }, 'stuck', 5);
+	const answer = lookup(catalog, { env }, 'stuck', 500);
+	assert.equal(await short, null);
+	gate.resolve(JSON.stringify(vector));
+	assert.equal((await answer)[0].id, passage.id);
+	assert.equal(reads, 1);
+});
