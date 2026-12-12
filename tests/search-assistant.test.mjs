@@ -80,14 +80,14 @@ function setup(overrides = {}) {
 	};
 	return { env, options, calls, reservations };
 }
-test('retrieval uses public full passages and matching heading URLs with bounded UTF-8 context', () => {
-	const sources = retrieveAssistantSources(catalog, parseQuery('conference advice'));
+test('retrieval uses public full passages and matching heading URLs with bounded UTF-8 context', async () => {
+	const sources = await retrieveAssistantSources(catalog, parseQuery('conference advice'));
 	assert.equal(sources[0].title, 'CFP Advice');
 	assert.equal(sources[0].url, '/cfp-advice#pick-a-topic');
 	assert.match(sources[0].text, /intersection/);
 	assert(sources.every((s) => !s.url.includes('private')));
 	assert(sources.reduce((sum, s) => sum + new TextEncoder().encode(s.text).length, 0) <= 5000);
-	assert.deepEqual(retrieveAssistantSources(catalog, parseQuery('zzzzzzzzzzz')), []);
+	assert.deepEqual(await retrieveAssistantSources(catalog, parseQuery('zzzzzzzzzzz')), []);
 });
 test('answer filter suppresses split reasoning and only emits known citation IDs', () => {
 	const filter = createAnswerFilter(2);
@@ -263,7 +263,7 @@ test('provider failure keeps the reservation and does not retry', async () => {
 	assert.equal(reservations.length, 1);
 });
 
-test('answers use article prose rather than metadata-only talks and related-link lists', () => {
+test('answers use article prose rather than metadata-only talks and related-link lists', async () => {
 	const items = [
 		{
 			title: 'Learn In Public',
@@ -280,7 +280,7 @@ test('answers use article prose rather than metadata-only talks and related-link
 			description: 'Learn public learn public.'
 		}
 	];
-	const sources = retrieveAssistantSources(
+	const sources = await retrieveAssistantSources(
 		createSearchIndex(projectSearchCatalog(items), items),
 		parseQuery('How should I learn in public?')
 	);
@@ -289,7 +289,7 @@ test('answers use article prose rather than metadata-only talks and related-link
 	assert.match(sources[0].text, /accept corrections/);
 });
 
-test('specific questions favor passages matching the complete query before partial matches', () => {
+test('specific questions favor passages matching the complete query before partial matches', async () => {
 	const items = [
 		{
 			title: 'CFP Advice',
@@ -306,7 +306,7 @@ test('specific questions favor passages matching the complete query before parti
 				'# During the Talk\n\nThis conference talk is a talk about recording a conference talk. Check your microphone before the talk.'
 		}
 	];
-	const sources = retrieveAssistantSources(
+	const sources = await retrieveAssistantSources(
 		createSearchIndex(projectSearchCatalog(items), items),
 		parseQuery('How do I pick a topic for my conference talk?')
 	);
@@ -427,4 +427,35 @@ test('readers receive evidence while budget is pending, and a denial or cancella
 		await new Promise((resolve) => setImmediate(resolve));
 		assert.equal(calls.length, 0);
 	}
+});
+
+test('a slow reservation does not consume the generation deadline', async () => {
+	const { env, options, calls } = setup();
+	options.deadlineMs = 10;
+	options.budgetDeadlineMs = 500;
+	options.reserveBudget = async () => {
+		await new Promise((r) => setTimeout(r, 35));
+		return true;
+	};
+	const req = request();
+	const response = await handleAssistantSearch(req, new URL(req.url), env, options);
+	const text = await response.text();
+	assert.match(text, /"status":"complete"/);
+	assert.equal(calls.length, 1);
+});
+
+test('a timed-out budget cannot start late inference or send a second completion', async () => {
+	const { env, options, calls } = setup();
+	const gate = Promise.withResolvers();
+	options.budgetDeadlineMs = 5;
+	options.reserveBudget = () => gate.promise;
+	const req = request();
+	const response = await handleAssistantSearch(req, new URL(req.url), env, options);
+	const text = await response.text();
+	assert.match(text, /event: sources/);
+	assert.match(text, /"status":"timeout"/);
+	assert.equal(text.match(/event: done/g).length, 1);
+	gate.resolve(true);
+	await new Promise((r) => setImmediate(r));
+	assert.equal(calls.length, 0);
 });

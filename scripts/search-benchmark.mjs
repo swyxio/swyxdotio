@@ -80,12 +80,13 @@ if (!mode) {
 		['How do I share what I study online?', '/learn-in-public', 'How to Thought Lead']
 	];
 	const index = catalog();
-	const compare = challenge.map(([question, url, rewrite]) => {
+	const compare = [];
+	for (const [question, url, rewrite] of challenge) {
 		const query = parseQuery(question);
-		const hit = (text) =>
-			retrieveAssistantSources(index, { ...query, text }).some((s) => s.url === url);
-		return { question, direct: hit(query.text), rewrite, retry: hit(rewrite) };
-	});
+		const hit = async (text) =>
+			(await retrieveAssistantSources(index, { ...query, text })).some((s) => s.url === url);
+		compare.push({ question, direct: await hit(query.text), rewrite, retry: await hit(rewrite) });
+	}
 	console.table(compare);
 } else {
 	const snapshot = mode === 'snapshot' ? readFileSync(path, 'utf8') : null;
@@ -105,11 +106,11 @@ if (!mode) {
 			}
 		});
 	const find = () => retrieveAssistantSources(index, query);
-	const result = JSON.stringify(find());
+	const result = JSON.stringify(await find());
 	const cpu = process.cpuUsage(before),
 		cold = performance.now() - start;
 	const warmStart = performance.now();
-	for (let i = 0; i < 10; i++) find();
+	for (let i = 0; i < 10; i++) await find();
 	console.log(
 		JSON.stringify({
 			mode,

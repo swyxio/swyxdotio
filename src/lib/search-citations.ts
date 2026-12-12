@@ -20,7 +20,10 @@ export type AnswerPart =
 export function citeAnswer(answer: string, sources: AnswerSource[]) {
 	const citations = new Map<string, Citation>();
 
-	function cite(source: AnswerSource) {
+	// Allocate numbers once in evidence order. Later tokens can cite a destination
+	// in any order without removing a preview or changing its number.
+	const byId = new Map<number, Citation>();
+	for (const source of sources) {
 		let citation = citations.get(source.url);
 		if (!citation) {
 			citation = {
@@ -33,7 +36,7 @@ export function citeAnswer(answer: string, sources: AnswerSource[]) {
 		}
 		if (source.preview && !citation.previews.includes(source.preview))
 			citation.previews.push(source.preview);
-		return citation;
+		byId.set(source.id, citation);
 	}
 
 	function inline(answer: string) {
@@ -44,8 +47,8 @@ export function citeAnswer(answer: string, sources: AnswerSource[]) {
 			parts.push(answer.slice(cursor, match.index));
 			const group = new Set<Citation>();
 			for (const id of match[0].match(/\d+/g) ?? []) {
-				const source = sources.find((s) => s.id === Number(id));
-				if (source) group.add(cite(source));
+				const citation = byId.get(Number(id));
+				if (citation) group.add(citation);
 			}
 			parts.push(...group);
 			cursor = match.index + match[0].length;
@@ -83,7 +86,5 @@ export function citeAnswer(answer: string, sources: AnswerSource[]) {
 		return parts;
 	}
 	const parts = render(Lexer.lex(answer));
-	// For an uncited answer, readers can still inspect what the assistant saw.
-	if (!citations.size) sources.forEach(cite);
 	return { parts, citations: [...citations.values()] };
 }

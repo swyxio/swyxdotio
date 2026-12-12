@@ -109,10 +109,10 @@ const questions = [
 	['Contrast cloning open source apps with learning in public.', clone, learning]
 ];
 for (const [question, ...expected] of questions) {
-	test(question, () => {
+	test(question, async () => {
 		const query = parseQuery(question);
 		assert.equal(query.error, '');
-		const sources = retrieveAssistantSources(catalog, query);
+		const sources = await retrieveAssistantSources(catalog, query);
 		const urls = sources.map((s) => s.url);
 		if (!expected.length) return assert.deepEqual(sources, []);
 		for (const [url, evidence] of expected)
@@ -135,7 +135,7 @@ for (const [question, ...expected] of questions) {
 	});
 }
 
-test('both searches honor literal phrases, exclusions, dates and public visibility', () => {
+test('both searches honor literal phrases, exclusions, dates and public visibility', async () => {
 	const index = makeCatalog([
 		...fixture,
 		{
@@ -151,7 +151,7 @@ test('both searches honor literal phrases, exclusions, dates and public visibili
 		'Compare Learn in Public and How to Create Luck "learning exhaust"',
 		'Compare Learn in Public and Secret Notes'
 	]) {
-		const sources = retrieveAssistantSources(index, parseQuery(query));
+		const sources = await retrieveAssistantSources(index, parseQuery(query));
 		assert.deepEqual(
 			sources.map((s) => s.url),
 			['/learn-in-public']
@@ -159,7 +159,7 @@ test('both searches honor literal phrases, exclusions, dates and public visibili
 	}
 });
 
-test('comparisons without article names give each subject a turn', () => {
+test('comparisons without article names give each subject a turn', async () => {
 	const index = makeCatalog([
 		{
 			title: 'First essay',
@@ -178,7 +178,7 @@ test('comparisons without article names give each subject a turn', () => {
 		'caching vs. batching',
 		'What is the difference between caching and batching?'
 	]) {
-		const sources = retrieveAssistantSources(index, parseQuery(q));
+		const sources = await retrieveAssistantSources(index, parseQuery(q));
 		assert.deepEqual(
 			sources.slice(0, 2).map((s) => s.url.split('#')[0]),
 			['/first', '/second']
@@ -186,7 +186,7 @@ test('comparisons without article names give each subject a turn', () => {
 	}
 });
 
-test('duplicate headings keep the lead from the cited section', () => {
+test('duplicate headings keep the lead from the cited section', async () => {
 	const index = makeCatalog([
 		{
 			title: 'Two examples',
@@ -197,14 +197,14 @@ test('duplicate headings keep the lead from the cited section', () => {
 				'Use a unique zebra example to test the second section.'
 		}
 	]);
-	const [source] = retrieveAssistantSources(index, parseQuery('zebra'));
+	const [source] = await retrieveAssistantSources(index, parseQuery('zebra'));
 	assert.equal(source.url, '/two#first-steps-1');
 	assert.match(source.text, /Correct introduction/);
 	assert.match(source.text, /zebra/);
 	assert.doesNotMatch(source.text, /unrelated introduction/);
 });
 
-test('longest matching title wins, and stale revisions cannot leak into date-filtered answers', () => {
+test('longest matching title wins, and stale revisions cannot leak into date-filtered answers', async () => {
 	const index = makeCatalog([
 		{
 			title: 'Design Systems',
@@ -221,8 +221,8 @@ test('longest matching title wins, and stale revisions cannot leak into date-fil
 		}
 	]);
 	const question = 'What does Design Systems for Teams recommend?';
-	assert.equal(retrieveAssistantSources(index, parseQuery(question))[0].url, '/teams');
-	const fresh = retrieveAssistantSources(index, parseQuery(question + ' after:2024'));
+	assert.equal((await retrieveAssistantSources(index, parseQuery(question)))[0].url, '/teams');
+	const fresh = await retrieveAssistantSources(index, parseQuery(question + ' after:2024'));
 	assert.deepEqual(
 		fresh.map((s) => s.url),
 		['/teams']
@@ -230,7 +230,7 @@ test('longest matching title wins, and stale revisions cannot leak into date-fil
 	assert.doesNotMatch(fresh[0].text, /retired|obsolete/);
 });
 
-test('impossible dates bypass both the passage cache and the engine', () => {
+test('impossible dates bypass both the passage cache and the engine', async () => {
 	const metadataOnly = new Proxy(catalog, {
 		get(target, key) {
 			assert.equal(key, 'records');
@@ -238,7 +238,7 @@ test('impossible dates bypass both the passage cache and the engine', () => {
 		}
 	});
 	assert.deepEqual(
-		retrieveAssistantSources(metadataOnly, parseQuery('What changed? year:1901')),
+		await retrieveAssistantSources(metadataOnly, parseQuery('What changed? year:1901')),
 		[]
 	);
 });
@@ -253,5 +253,83 @@ test('citation previews locate substantive matches on either side of an excerpt 
 		assert.match(preview, /learning exhaust/);
 		assert.doesNotMatch(preview, /unrelated/);
 		assert.ok(preview.length <= 242);
+	}
+});
+
+test('semantic matches complement the first lexical hit within the same public filter scope', async () => {
+	const docs = [
+		{
+			slug: 'first',
+			title: 'Stuck',
+			content:
+				'When stuck on a tricky bug, write down the expected behavior before changing your code.'
+		},
+		{
+			slug: 'help',
+			title: 'Help Timeouts',
+			content:
+				'## Personal Policy\n\nDecide in advance how long to struggle before you ask a teammate for assistance.'
+		},
+		{
+			slug: 'old',
+			title: 'Old notes',
+			date: '2018-06-01',
+			content: 'Historical guidance must stay outside the requested date range.'
+		},
+		{
+			slug: 'excluded',
+			title: 'Bad match',
+			content:
+				'This different article contains a forbidden word in another section.\n\n## Advice\n\nCheck that exclusions apply across the whole article.'
+		},
+		{
+			slug: 'private',
+			title: 'Private',
+			isPrivate: true,
+			content: 'Secret text must never be retrieved by either search method.'
+		},
+		{
+			slug: 'weak',
+			title: 'Weak candidate',
+			content: 'A low-scoring candidate should not displace the matching evidence.'
+		}
+	].map((x) => ({ date: '2025-01-01', ...x }));
+	const index = makeCatalog(docs);
+	const query = parseQuery('stuck after:2024 -forbidden');
+	const lexical = await retrieveAssistantSources(index, query);
+	assert.deepEqual(
+		lexical.map((s) => s.url),
+		['/first']
+	);
+	const hits = index.passages.map((p) => ({
+		id: p.id,
+		score: p.record.slug === 'weak' ? 0.61 : 0.8
+	}));
+	const hybrid = await retrieveAssistantSources(index, query, async () => hits);
+	assert.deepEqual(
+		hybrid.map((s) => s.url),
+		['/first', '/help#personal-policy']
+	);
+	assert.deepEqual(
+		hybrid.map((s) => s.id),
+		[1, 2]
+	);
+	assert.deepEqual(await retrieveAssistantSources(index, query, async () => null), lexical);
+});
+
+test('explicit titles, comparisons, phrases and empty results skip embedding work', async () => {
+	const index = makeCatalog(fixture);
+	for (const q of [
+		'What is Learn in Public?',
+		'Compare learning and coding',
+		'"learning exhaust"',
+		'zzzzzunknown',
+		'learning year:1901'
+	]) {
+		const query = parseQuery(q);
+		const sources = await retrieveAssistantSources(index, query, async () =>
+			assert.fail('unexpected embedding lookup for ' + q)
+		);
+		assert.deepEqual(sources, await retrieveAssistantSources(index, query));
 	}
 });

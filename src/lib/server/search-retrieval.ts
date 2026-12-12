@@ -126,7 +126,8 @@ function subjects(catalog: Catalog, text: string) {
 
 const referenceHeading =
 	/^(related links|related reads|references|further references|resources|links)$/i;
-function rankedPassages(catalog: Catalog, query: ParsedQuery) {
+type SemanticLookup = () => Promise<{ id: string; score: number }[] | null>;
+async function rankedPassages(catalog: Catalog, query: ParsedQuery, semantic?: SemanticLookup) {
 	const allowed = constraints(catalog, query);
 	const eligible = (p: Passage) =>
 		p.record.type === 'article' &&
@@ -165,7 +166,35 @@ function rankedPassages(catalog: Catalog, query: ParsedQuery) {
 		for (const list of lists) if (list[i]) ranked.add(list[i]);
 	}
 	const substantive = [...ranked].filter((p) => !referenceHeading.test(p.heading));
-	return { passages: substantive.length ? substantive : ranked, allowed };
+	const passages = substantive.length ? substantive : [...ranked];
+	// Preserve explicit titles, comparisons and literal searches. Empty retrieval stays free.
+	if (
+		semantic &&
+		passages.length &&
+		groups.length === 1 &&
+		!groups[0].record &&
+		!query.phrases.length
+	) {
+		const related = await semantic();
+		// Keep the best lexical result and reserve at most two slots for paraphrases.
+		// Recheck the same scope on both lists before applying the shared source and byte caps.
+		const extras = new Set<Passage>();
+		for (const { id, score } of related ?? []) {
+			const p = catalog.passages[Number(id)];
+			if (
+				!p ||
+				score < 0.65 ||
+				p === passages[0] ||
+				!eligible(p) ||
+				referenceHeading.test(p.heading)
+			)
+				continue;
+			extras.add(p);
+			if (extras.size === 2) break;
+		}
+		if (extras.size) return { passages: new Set([passages[0], ...extras, ...passages]), allowed };
+	}
+	return { passages, allowed };
 }
 
 // Reserve room for the matching words even when the section lead is long.
@@ -185,10 +214,14 @@ function excerpt(passage: Passage, lead: Passage | undefined, query: ParsedQuery
 export function hasEligibleWriting(catalog: Catalog, query: ParsedQuery) {
 	return catalog.records.some((r) => r.type === 'article' && !mismatches(r, query.filters).length);
 }
-export function retrieveAssistantSources(catalog: Catalog, query: ParsedQuery) {
+export async function retrieveAssistantSources(
+	catalog: Catalog,
+	query: ParsedQuery,
+	semantic?: SemanticLookup
+) {
 	// Impossible year, topic or content filters need no Markdown or BM25 work.
 	if (!hasEligibleWriting(catalog, query)) return [];
-	const { passages, allowed } = rankedPassages(catalog, query);
+	const { passages, allowed } = await rankedPassages(catalog, query, semantic);
 	const sources: AssistantSource[] = [];
 	const documents = new Map<string, number>();
 	let remaining = 4000;

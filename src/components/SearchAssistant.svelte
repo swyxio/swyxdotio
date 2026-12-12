@@ -138,10 +138,10 @@
 		</div>
 	{/if}
 	{#if rendered.citations.length}
-		<ol class="sources" aria-label="Answer sources">
+		<ol class="sources" aria-label="Matching passages">
 			{#each rendered.citations as source (source.url)}
 				<li>
-					<details open={busy}>
+					<details open>
 						<summary><span class="number">[{source.number}]</span> {source.label}</summary>
 						{#each source.previews as preview (preview)}
 							<p>{preview}</p>
