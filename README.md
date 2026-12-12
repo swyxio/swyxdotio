@@ -457,6 +457,14 @@ After deployment:
   model or Worker calls. Notebook search CI caches the snapshot per revision. To rerun the
   same input locally, keep that file and run only the evaluation command. Run the snapshot
   command again to test newer content.
+- `npm run search:bench` compares parsing public Markdown, restoring prebuilt passages, and
+  filtering out all writing in five fresh Node processes per variant. It checks the answer
+  sources match and reports medians. KV is simulated in memory, so timings exclude network I/O.
+  It also scores six difficult paraphrases against recorded Gemma rewrites without calling a model.
+- The Worker caches public passage text and anchors under a versioned digest of the article
+  bodies for seven days. A cache miss builds from current Markdown. Bump the version in
+  `search-snapshot.js` when changing section splitting or anchor generation. The existing
+  `search:index` job also prebuilds passages before running its metered embedding work.
 - `npm run dev` — local dev server
 - `npm run build` — production build (Cloudflare adapter)
 - `npm run lint` — lint JavaScript, TypeScript, and Svelte files

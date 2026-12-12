@@ -1,6 +1,5 @@
-import { createIdeasSearchSnippet } from '../ideas-search-snippet.js';
 import { parseQuery, maxInput } from '../search-filters.ts';
-import { retrieveAssistantSources } from './search-retrieval.ts';
+import { passagePreview, retrieveAssistantSources } from './search-retrieval.ts';
 import { openAnswer, readAnswer, ASSISTANT_RESERVATION_MICROS } from './search-answer.js';
 
 const encoder = new TextEncoder();
@@ -45,7 +44,22 @@ export async function readAssistantQuestion(request) {
 function failure(status, message) {
 	return Response.json({ error: message }, { status, headers: { 'Cache-Control': 'no-store' } });
 }
-/** @param {Request} request @param {URL} url @param {AssistantEnv | undefined} env @param {{dev:boolean,loadCatalog:()=>Promise<ReturnType<import('./site-search.js').createSearchIndex>>,reserveBudget:(db:any,cost:number,purpose:string)=>Promise<boolean>,deadlineMs?:number}} options */
+/**
+ * @typedef {ReturnType<import('./site-search.js').createSearchIndex>} Catalog
+ */
+/**
+ * @param {Request} request
+ * @param {URL} url
+ * @param {AssistantEnv | undefined} env
+ * @param {{
+ *   dev:boolean,
+ *   loadCatalog:(query:ReturnType<typeof parseQuery>)=>Promise<Catalog>,
+ *   reserveBudget:(db:any,cost:number,purpose:string)=>Promise<boolean>,
+ *   semantic?:(catalog:Catalog,text:string)=>ReturnType<typeof import('./search-embeddings.js').semanticMatches>,
+ *   budgetDeadlineMs?:number,
+ *   deadlineMs?:number
+ * }} options
+ */
 export async function handleAssistantSearch(request, url, env, options) {
 	if (request.method !== 'POST' || request.headers.get('origin') !== url.origin)
 		return failure(403, 'Ask search requires a same-origin request');
@@ -72,28 +86,19 @@ export async function handleAssistantSearch(request, url, env, options) {
 	const start = performance.now();
 	let sources, indexed;
 	try {
-		const catalog = await options.loadCatalog();
+		const catalog = await options.loadCatalog(query);
+		if (request.signal.aborted) return failure(499, 'Request cancelled');
 		indexed = performance.now();
-		sources = retrieveAssistantSources(catalog, query);
+		const { semantic } = options;
+		sources = await retrieveAssistantSources(
+			catalog,
+			query,
+			semantic ? () => semantic(catalog, query.text) : undefined
+		);
 	} catch {
 		return failure(503, 'Search is temporarily unavailable');
 	}
 	const retrieved = performance.now();
-	if (sources.length) {
-		try {
-			if (
-				!(await options.reserveBudget(
-					env.READ_COUNTERS,
-					ASSISTANT_RESERVATION_MICROS,
-					'search-assistant'
-				))
-			)
-				return failure(503, 'AI budget reached; regular search still works');
-		} catch {
-			return failure(503, 'Ask search is temporarily unavailable');
-		}
-	}
-	const reserved = performance.now();
 	const AI = env.AI;
 	/** @type {ReadableStreamDefaultReader<Uint8Array> | undefined} */
 	let providerReader;
@@ -102,6 +107,8 @@ export async function handleAssistantSearch(request, url, env, options) {
 	const stream = new ReadableStream({
 		start(controller) {
 			let ended = false;
+			/** @type {number | undefined} */
+			let budgetMs;
 			/** @param {string} event @param {unknown} data */
 			const send = (event, data) => {
 				if (!ended)
@@ -110,7 +117,8 @@ export async function handleAssistantSearch(request, url, env, options) {
 			/** @param {string} status */
 			const finish = (status) => {
 				if (!ended) {
-					send('done', { status });
+					// The response headers have already gone out with the evidence.
+					send('done', { status, budgetMs });
 					ended = true;
 					clearTimeout(timer);
 					request.signal.removeEventListener('abort', abort);
@@ -122,11 +130,12 @@ export async function handleAssistantSearch(request, url, env, options) {
 				void providerReader?.cancel().catch(() => {});
 				finish('cancelled');
 			};
-			const timer = setTimeout(() => {
+			const expire = () => {
 				cancelled = true;
 				void providerReader?.cancel().catch(() => {});
 				finish('timeout');
-			}, options.deadlineMs ?? 10000);
+			};
+			let timer = setTimeout(expire, options.budgetDeadlineMs ?? 10000);
 			cleanup = () => {
 				ended = true;
 				clearTimeout(timer);
@@ -143,9 +152,7 @@ export async function handleAssistantSearch(request, url, env, options) {
 					title,
 					url,
 					section,
-					preview: createIdeasSearchSnippet(text.split('\n…\n').at(-1) ?? text, query.text, 240)
-						.map((part) => part.text)
-						.join('')
+					preview: passagePreview(text, query.text)
 				}))
 			});
 			if (!sources.length) {
@@ -154,6 +161,22 @@ export async function handleAssistantSearch(request, url, env, options) {
 			}
 			void (async () => {
 				try {
+					// Show evidence even if D1 is slow or the monthly budget has been exhausted.
+					const before = performance.now();
+					const reserved = await options.reserveBudget(
+						env.READ_COUNTERS,
+						ASSISTANT_RESERVATION_MICROS,
+						'search-assistant'
+					);
+					budgetMs = Math.round(performance.now() - before);
+					if (!reserved) {
+						finish('unavailable');
+						return;
+					}
+					if (cancelled) return;
+					// The ledger has its own timeout. Give generation its full window.
+					clearTimeout(timer);
+					timer = setTimeout(expire, options.deadlineMs ?? 10000);
 					providerReader = await openAnswer(AI, query.text, sources);
 					if (cancelled) return;
 					const emitted = await readAnswer(providerReader, sources.length, (text) =>
@@ -179,7 +202,7 @@ export async function handleAssistantSearch(request, url, env, options) {
 	return new Response(stream, {
 		headers: {
 			'Content-Type': 'text/event-stream',
-			'Server-Timing': `catalog;dur=${(indexed - start).toFixed(2)}, retrieval;dur=${(retrieved - indexed).toFixed(2)}, budget;dur=${(reserved - retrieved).toFixed(2)}`,
+			'Server-Timing': `catalog;dur=${(indexed - start).toFixed(2)}, retrieval;dur=${(retrieved - indexed).toFixed(2)}`,
 			'Cache-Control': 'no-store',
 			'X-Content-Type-Options': 'nosniff'
 		}

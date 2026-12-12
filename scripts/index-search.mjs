@@ -43,9 +43,10 @@ const env = {
 			if (!r.ok) throw new Error(`KV read ${r.status}`);
 			return r.text();
 		},
-		async put(key, value) {
+		async put(key, value, options) {
+			const ttl = options?.expirationTtl ? '?expiration_ttl=' + options.expirationTtl : '';
 			const r = await fetch(
-				`https://api.cloudflare.com/client/v4/accounts/${account}/storage/kv/namespaces/${namespace}/values/${key}`,
+				`https://api.cloudflare.com/client/v4/accounts/${account}/storage/kv/namespaces/${namespace}/values/${key}${ttl}`,
 				{ method: 'PUT', headers: { Authorization: `Bearer ${token}` }, body: value }
 			);
 			const d = await r.json();
@@ -79,14 +80,17 @@ const env = {
 const vite = await createServer({ root, server: { middlewareMode: true }, appType: 'custom' });
 try {
 	const { listAllContent } = await vite.ssrLoadModule('/src/lib/list-all-content.js');
-	const { createSearchIndex, projectSearchCatalog } = await vite.ssrLoadModule(
-		'/src/lib/server/site-search.js'
-	);
+	const { createSearchIndex, projectSearchCatalog, parseSearchRedirects } =
+		await vite.ssrLoadModule('/src/lib/server/site-search.js');
 	const { warmEmbeddings, publishVectorSnapshot } = await vite.ssrLoadModule(
 		'/src/lib/server/search-embeddings.js'
 	);
 	const items = await listAllContent(fetch);
-	const catalog = createSearchIndex(projectSearchCatalog(items), items);
+	const redirects = parseSearchRedirects(
+		readFileSync(new URL('../_redirects', import.meta.url), 'utf8')
+	);
+	const catalog = createSearchIndex(projectSearchCatalog(items, redirects), items);
+	await catalog.prepare(env.CONTENT_MANIFEST);
 	console.log(
 		JSON.stringify({ publicRecords: catalog.records.length, passages: catalog.passages.length })
 	);

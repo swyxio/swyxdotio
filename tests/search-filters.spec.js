@@ -215,6 +215,8 @@ for (const width of [375, 1200]) {
 		const toggle = panel.locator('summary').first();
 		await toggle.focus();
 		await toggle.press('Enter');
+		await expect(panel.getByText('First supporting passage.')).toBeHidden();
+		await toggle.press('Enter');
 		await expect(panel.getByText('First supporting passage.')).toBeVisible();
 		await expect(panel.getByText('More <b>plain text</b>.')).toBeVisible();
 		await expect(panel.getByRole('link', { name: 'Read Essay · One' })).toHaveAttribute(
@@ -226,3 +228,86 @@ for (const width of [375, 1200]) {
 		await expect(panel.locator('details, .answer')).toHaveCount(0);
 	});
 }
+
+test('evidence arrives before the first token and streaming Markdown stays inert', async ({
+	page
+}) => {
+	await page.evaluate(() => {
+		const original = window.fetch;
+		window.fetch = (input, init) => {
+			if (String(input) !== '/api/search/ask') return original(input, init);
+			return Promise.resolve(
+				new Response(
+					new ReadableStream({
+						start(controller) {
+							/** @param {string} event @param {unknown} data */
+							const send = (event, data) =>
+								controller.enqueue(
+									new TextEncoder().encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
+								);
+							send('sources', {
+								sources: [
+									{
+										id: 1,
+										title: 'Learning',
+										section: 'Practice',
+										url: '/learn',
+										preview: 'Share a small working example.'
+									},
+									{
+										id: 2,
+										title: 'Follow up',
+										section: '',
+										url: '/follow-up',
+										preview: 'Ask for feedback.'
+									}
+								]
+							});
+							window.addEventListener(
+								'first-citation',
+								() => send('token', { text: 'Start [2].\n\n' }),
+								{ once: true }
+							);
+							window.addEventListener(
+								'finish-answer',
+								() => {
+									send('token', { text: '*   **Practice' });
+									send('token', {
+										text: ':** _share_ [1]\n*   [link](javascript:alert(1)) ![image](https://example.org/image)'
+									});
+									send('done', { status: 'complete' });
+									controller.close();
+								},
+								{ once: true }
+							);
+						}
+					}),
+					{ headers: { 'content-type': 'text/event-stream' } }
+				)
+			);
+		};
+	});
+	await page.locator('#full-search').fill('How can I learn in public?');
+	await page.getByRole('button', { name: /Ask a question/ }).click();
+	const panel = page.getByRole('region', { name: 'Ask the notebook' });
+	await expect(panel.getByText('Share a small working example.')).toBeVisible();
+	await expect(panel.locator('.answer')).toHaveCount(0);
+	const first = panel.locator('summary').first();
+	await first.click();
+	await page.evaluate(() => window.dispatchEvent(new Event('first-citation')));
+	await expect(panel.locator('.answer a')).toHaveText('[2]');
+	await expect(first).toContainText('[1] Learning');
+	await expect(first).toBeFocused();
+	await expect(panel.getByText('Share a small working example.')).toBeHidden();
+	await expect(panel.getByText('Ask for feedback.')).toBeVisible();
+	await page.evaluate(() => window.dispatchEvent(new Event('finish-answer')));
+	await expect(panel.locator('.answer a')).toHaveText(['[2]', '[1]']);
+	await expect(panel.getByText('Ask for feedback.')).toBeVisible();
+	await expect(panel.getByText('Share a small working example.')).toBeHidden();
+	await expect(panel.locator('.answer ul li')).toHaveCount(2);
+	await expect(panel.locator('.answer strong')).toHaveText('Practice:');
+	await expect(panel.locator('.answer em')).toHaveText('share');
+	await expect(panel.locator('.answer a').last()).toHaveAttribute('href', '/learn');
+	await expect(panel.locator('.answer img')).toHaveCount(0);
+	await expect(panel.locator('.answer')).not.toContainText('**');
+});

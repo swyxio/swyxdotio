@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { citeAnswer, type AnswerSource } from '$lib/search-citations';
+	import { citeAnswer, type AnswerPart, type AnswerSource } from '$lib/search-citations';
 	import { onDestroy } from 'svelte';
 	import type { ParsedQuery } from '$lib/search-filters';
 	export let query: ParsedQuery;
@@ -99,6 +99,19 @@
 	}
 </script>
 
+{#snippet formatted(parts: AnswerPart[])}
+	{#each parts as part, i (i)}{#if typeof part === 'string'}{part}{:else if 'tag' in part}<svelte:element
+				this={part.tag}>{@render formatted(part.children)}</svelte:element
+			>{:else}<a
+				class="citation"
+				href={part.url}
+				target="_blank"
+				rel="external noopener"
+				aria-label={`Source ${part.number}, ${part.label}`}
+				title={part.label + '\n' + part.previews.join('\n')}>[{part.number}]</a
+			>{/if}{/each}
+{/snippet}
+
 <section class="assistant" aria-label="Ask the notebook" aria-busy={busy}>
 	<div class="ask-row">
 		<div>
@@ -121,21 +134,14 @@
 	{#if status}<p class="status" role="status">{status}</p>{/if}
 	{#if answer}
 		<div class="answer">
-			{#each rendered.parts as part, i (i)}{#if typeof part === 'string'}{part}{:else}<a
-						class="citation"
-						href={part.url}
-						target="_blank"
-						rel="external noopener"
-						aria-label={`Source ${part.number}, ${part.label}`}
-						title={part.label + '\n' + part.previews.join('\n')}>[{part.number}]</a
-					>{/if}{/each}
+			{@render formatted(rendered.parts)}
 		</div>
 	{/if}
-	{#if rendered.citations.length && (answer || !busy)}
-		<ol class="sources" aria-label="Answer sources">
+	{#if rendered.citations.length}
+		<ol class="sources" aria-label="Matching passages">
 			{#each rendered.citations as source (source.url)}
 				<li>
-					<details>
+					<details open>
 						<summary><span class="number">[{source.number}]</span> {source.label}</summary>
 						{#each source.previews as preview (preview)}
 							<p>{preview}</p>
@@ -208,8 +214,29 @@
 		font-family: var(--font-reading);
 		font-size: 20px;
 		line-height: 1.55;
-		white-space: pre-wrap;
+		white-space: normal;
 		overflow-wrap: anywhere;
+	}
+	.answer :global(p),
+	.answer :global(ul),
+	.answer :global(ol) {
+		margin: 0.5em 0;
+		color: inherit;
+		font: inherit;
+		opacity: 1;
+	}
+	.answer :global(ul),
+	.answer :global(ol) {
+		padding-inline-start: 1.4em;
+	}
+	.answer :global(ul) {
+		list-style: disc;
+	}
+	.answer :global(ol) {
+		list-style: decimal;
+	}
+	.answer :global(li + li) {
+		margin-top: 0.35em;
 	}
 	.citation,
 	.number {

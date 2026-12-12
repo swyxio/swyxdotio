@@ -16,6 +16,45 @@ export type AssistantSource = {
 	text: string;
 };
 
+// Prefer windows covering several distinct query terms over the first incidental match.
+// Excerpts already contain plain text. Never splice across the lead/body omission.
+export function passagePreview(text: string, question: string) {
+	const words = new Set(terms(question.replace(/\b(?:give|one|two|each|essay|specific)\b/gi, ' ')));
+	const limit = 240;
+	let best = '',
+		score = -1;
+	for (const piece of text.split('\n…\n')) {
+		// Score complete sentence starts as well as windows inside long paragraphs.
+		const starts = new Set([0]);
+		for (const match of piece.matchAll(/[.!?]\s+|[\p{L}\p{N}]+/gu)) {
+			if (/^[.!?]/.test(match[0])) starts.add(match.index + match[0].length);
+			else if (match.index > limit && words.has(terms(match[0])[0]))
+				starts.add(piece.indexOf(' ', match.index - 55) + 1);
+		}
+		for (const left of starts) {
+			let right = Math.min(left + limit, piece.length);
+			const boundary = piece.lastIndexOf(' ', right);
+			if (right < piece.length && boundary > left) right = boundary;
+			// The prompt's byte cap can cut off a word even inside this window.
+			const end = piece.slice(left, right).match(/^([\s\S]{70,}[.!?])(?:\s|$)/u);
+			if (end) right = left + end[1].length;
+			const excerpt = piece.slice(left, right);
+			const tokens = terms(excerpt);
+			const hits = new Set(tokens.filter((word) => words.has(word)));
+			// Prefer a definition or example and keep the matching words near the front.
+			const first = tokens.findIndex((word) => words.has(word));
+			const weight =
+				first < 0 ? 0 : hits.size * 2 + Number(excerpt.includes(':')) + 1 / (2 + first);
+			if (weight > score) {
+				const clipped = right < piece.length && !/[.!?]$/.test(excerpt);
+				best = (left ? '…' : '') + excerpt.replace(/ +([.,:;!?])/g, '$1') + (clipped ? '…' : '');
+				score = weight;
+			}
+		}
+	}
+	return best;
+}
+
 const maxSources = 4;
 const maxPerArticle = 2;
 const encoder = new TextEncoder();
@@ -85,8 +124,10 @@ function subjects(catalog: Catalog, text: string) {
 	}));
 }
 
-const referenceHeading = /^(related links|references|further references|resources|links)$/i;
-function rankedPassages(catalog: Catalog, query: ParsedQuery) {
+const referenceHeading =
+	/^(related links|related reads|references|further references|resources|links)$/i;
+type SemanticLookup = () => Promise<{ id: string; score: number }[] | null>;
+async function rankedPassages(catalog: Catalog, query: ParsedQuery, semantic?: SemanticLookup) {
 	const allowed = constraints(catalog, query);
 	const eligible = (p: Passage) =>
 		p.record.type === 'article' &&
@@ -125,7 +166,35 @@ function rankedPassages(catalog: Catalog, query: ParsedQuery) {
 		for (const list of lists) if (list[i]) ranked.add(list[i]);
 	}
 	const substantive = [...ranked].filter((p) => !referenceHeading.test(p.heading));
-	return { passages: substantive.length ? substantive : ranked, allowed };
+	const passages = substantive.length ? substantive : [...ranked];
+	// Preserve explicit titles, comparisons and literal searches. Empty retrieval stays free.
+	if (
+		semantic &&
+		passages.length &&
+		groups.length === 1 &&
+		!groups[0].record &&
+		!query.phrases.length
+	) {
+		const related = await semantic();
+		// Keep the best lexical result and reserve at most two slots for paraphrases.
+		// Recheck the same scope on both lists before applying the shared source and byte caps.
+		const extras = new Set<Passage>();
+		for (const { id, score } of related ?? []) {
+			const p = catalog.passages[Number(id)];
+			if (
+				!p ||
+				score < 0.65 ||
+				p === passages[0] ||
+				!eligible(p) ||
+				referenceHeading.test(p.heading)
+			)
+				continue;
+			extras.add(p);
+			if (extras.size === 2) break;
+		}
+		if (extras.size) return { passages: new Set([passages[0], ...extras, ...passages]), allowed };
+	}
+	return { passages, allowed };
 }
 
 // Reserve room for the matching words even when the section lead is long.
@@ -142,8 +211,17 @@ function excerpt(passage: Passage, lead: Passage | undefined, query: ParsedQuery
 	return prefix + truncate(snippet.map((part) => part.text).join(''), available);
 }
 
-export function retrieveAssistantSources(catalog: Catalog, query: ParsedQuery) {
-	const { passages, allowed } = rankedPassages(catalog, query);
+export function hasEligibleWriting(catalog: Catalog, query: ParsedQuery) {
+	return catalog.records.some((r) => r.type === 'article' && !mismatches(r, query.filters).length);
+}
+export async function retrieveAssistantSources(
+	catalog: Catalog,
+	query: ParsedQuery,
+	semantic?: SemanticLookup
+) {
+	// Impossible year, topic or content filters need no Markdown or BM25 work.
+	if (!hasEligibleWriting(catalog, query)) return [];
+	const { passages, allowed } = await rankedPassages(catalog, query, semantic);
 	const sources: AssistantSource[] = [];
 	const documents = new Map<string, number>();
 	let remaining = 4000;
