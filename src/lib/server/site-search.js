@@ -4,7 +4,7 @@ import { create, insert } from '@orama/orama';
 import { publicContentUrl } from '../sitemap.js';
 import { COMMON_DESTINATIONS, normalizeSearch } from '../site-search.js';
 import { extractContentDescription } from '../content-description.js';
-import { searchPassages } from '../search-passages.js';
+import { compileBodies, loadBodies } from './search-snapshot.js';
 import { createIdeasSearchSnippet } from '../ideas-search-snippet.js';
 /** @typedef {import('../site-search.js').SearchResult} SearchResult */
 /** @param {Record<string,any>[]} items */
@@ -57,7 +57,8 @@ export function projectSearchCatalog(items, redirects = /** @type {[string,strin
 		if (!url || !/^(\/[^/]|\/$|https?:\/\/)/.test(url) || seen.has(url)) continue;
 		seen.add(url);
 		const date = new Date(item.date);
-		const year = Number.isNaN(+date) || date.getFullYear() < 1900 ? '' : String(date.getFullYear());
+		const year =
+			Number.isNaN(+date) || date.getUTCFullYear() < 1900 ? '' : String(date.getUTCFullYear());
 		records.push({
 			id: `${type}:${url}`,
 			title: String(item.title),
@@ -96,7 +97,7 @@ export function projectSearchCatalog(items, redirects = /** @type {[string,strin
 	return records;
 }
 /** @typedef {{id:string,record:SearchResult,text:string,heading:string,anchor:string,searchable:string,metadata:boolean}} Passage */
-/** @param {SearchResult[]} records @param {Map<string,string>} articles */
+/** @param {SearchResult[]} records @param {ReturnType<typeof compileBodies>} articles */
 function buildPassages(records, articles) {
 	/** @type {Passage[]} */
 	const passages = [];
@@ -104,8 +105,7 @@ function buildPassages(records, articles) {
 	const byRecord = new Map();
 	for (const record of records) {
 		const start = passages.length;
-		const markdown = record.type === 'article' ? articles.get(record.slug ?? '') : undefined;
-		const body = markdown ? searchPassages(markdown) : [];
+		const body = record.type === 'article' ? (articles.get(record.slug ?? '') ?? []) : [];
 		for (const [index, passage] of [
 			{ text: record.snippet, heading: '', anchor: '' },
 			...body
@@ -114,7 +114,9 @@ function buildPassages(records, articles) {
 			passages.push({
 				id,
 				record,
-				...passage,
+				text: passage.text,
+				heading: passage.heading,
+				anchor: passage.anchor,
 				metadata: index === 0,
 				searchable: normalizeSearch(
 					[record.title, ...record.tags, passage.heading, passage.text].join('\n')
@@ -158,35 +160,55 @@ function buildEngine(passages) {
 	return engine;
 }
 
-/** @type {ReturnType<typeof createSearchIndex> & {key:string} | undefined} */
+/** @type {{catalog:ReturnType<typeof createSearchIndex>, metadata:string, content:Map<string,string>}|undefined} */
 let index;
 /** @param {SearchResult[]} records @param {Record<string,any>[]} [items] */
-export function createSearchIndex(records, items = []) {
-	// Snapshot public Markdown only. Browsing facets needs neither parsing nor a full-text index.
+function publicArticles(records, items = []) {
+	const published = new Set(records.filter((r) => r.type === 'article').map((r) => r.slug));
 	/** @type {Map<string,string>} */
 	const articles = new Map();
 	for (const item of items) {
 		if (
+			item.content &&
+			published.has(item.slug) &&
 			!item.isPrivate &&
 			item.category !== 'talk' &&
 			item.category !== 'podcast' &&
 			!articles.has(item.slug)
 		)
-			articles.set(item.slug, item.content || '');
+			articles.set(item.slug, item.content);
 	}
+	return articles;
+}
+/** @param {SearchResult[]} records @param {Record<string,any>[]} [items] */
+export function createSearchIndex(records, items = []) {
+	return lazyIndex(records, publicArticles(records, items));
+}
+/** @param {SearchResult[]} records @param {Map<string,string>} articles */
+function lazyIndex(records, articles) {
 	/** @type {ReturnType<typeof buildPassages> | undefined} */
 	let body;
 	/** @type {ReturnType<typeof buildEngine> | undefined} */
 	let engine;
-	function getBody() {
+	/** @type {Promise<void>|undefined} */
+	let loading;
+	/** @param {ReturnType<typeof compileBodies>} [prebuilt] */
+	function getBody(prebuilt) {
 		if (!body) {
-			body = buildPassages(records, articles);
-			articles.clear();
+			body = buildPassages(records, prebuilt ?? compileBodies(articles));
 		}
 		return body;
 	}
 	return {
 		records,
+		/** @param {Parameters<typeof loadBodies>[1]} store @param {Parameters<typeof loadBodies>[2]} [context] */
+		async prepare(store, context) {
+			if (body) return;
+			loading ??= loadBodies(articles, store, context).then((rows) => {
+				getBody(rows);
+			});
+			await loading;
+		},
 		get passages() {
 			return getBody().passages;
 		},
@@ -200,13 +222,18 @@ export function createSearchIndex(records, items = []) {
 }
 /** @param {SearchResult[]} records @param {Record<string,any>[]} [items] */
 export function cachedSearchIndex(records, items = []) {
-	const key = JSON.stringify([
-		records,
-		items.filter((i) => !i.isPrivate).map((i) => [i.slug, i.content])
-	]);
-	if (!index || index.key !== key)
-		index = Object.assign(createSearchIndex(records, items), { key });
-	return index;
+	// Compare public bodies directly instead of serializing megabytes of Markdown on every request.
+	const metadata = JSON.stringify(records);
+	const content = publicArticles(records, items);
+	if (
+		index &&
+		metadata === index.metadata &&
+		index.content.size === content.size &&
+		[...content].every(([slug, text]) => index?.content.get(slug) === text)
+	)
+		return index.catalog;
+	index = { catalog: lazyIndex(records, content), metadata, content };
+	return index.catalog;
 }
 /** @param {URLSearchParams} params */
 export function parseSearchParams(params) {

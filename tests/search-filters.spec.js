@@ -226,3 +226,63 @@ for (const width of [375, 1200]) {
 		await expect(panel.locator('details, .answer')).toHaveCount(0);
 	});
 }
+
+test('evidence arrives before the first token and streaming Markdown stays inert', async ({
+	page
+}) => {
+	await page.evaluate(() => {
+		const original = window.fetch;
+		window.fetch = (input, init) => {
+			if (String(input) !== '/api/search/ask') return original(input, init);
+			return Promise.resolve(
+				new Response(
+					new ReadableStream({
+						start(controller) {
+							/** @param {string} event @param {unknown} data */
+							const send = (event, data) =>
+								controller.enqueue(
+									new TextEncoder().encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
+								);
+							send('sources', {
+								sources: [
+									{
+										id: 1,
+										title: 'Learning',
+										section: 'Practice',
+										url: '/learn',
+										preview: 'Share a small working example.'
+									}
+								]
+							});
+							window.addEventListener(
+								'finish-answer',
+								() => {
+									send('token', { text: '*   **Practice' });
+									send('token', {
+										text: ':** _share_ [1]\n*   [link](javascript:alert(1)) ![image](https://example.org/image)'
+									});
+									send('done', { status: 'complete' });
+									controller.close();
+								},
+								{ once: true }
+							);
+						}
+					}),
+					{ headers: { 'content-type': 'text/event-stream' } }
+				)
+			);
+		};
+	});
+	await page.locator('#full-search').fill('How can I learn in public?');
+	await page.getByRole('button', { name: /Ask a question/ }).click();
+	const panel = page.getByRole('region', { name: 'Ask the notebook' });
+	await expect(panel.getByText('Share a small working example.')).toBeVisible();
+	await expect(panel.locator('.answer')).toHaveCount(0);
+	await page.evaluate(() => window.dispatchEvent(new Event('finish-answer')));
+	await expect(panel.locator('.answer ul li')).toHaveCount(2);
+	await expect(panel.locator('.answer strong')).toHaveText('Practice:');
+	await expect(panel.locator('.answer em')).toHaveText('share');
+	await expect(panel.locator('.answer a')).toHaveAttribute('href', '/learn');
+	await expect(panel.locator('.answer img')).toHaveCount(0);
+	await expect(panel.locator('.answer')).not.toContainText('**');
+});

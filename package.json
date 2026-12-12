@@ -6,6 +6,7 @@
 		"dev": "vite dev",
 		"search:snapshot": "svelte-kit sync && node scripts/search-catalog.mjs",
 		"search:eval": "SEARCH_EVAL_ITEMS=test-results/search-catalog.json node --test tests/search-retrieval.test.mjs",
+		"search:bench": "node scripts/search-benchmark.mjs",
 		"search:index": "node scripts/index-search.mjs",
 		"start": "vite dev",
 		"validate:yaml": "node scripts/validate-yaml.js",

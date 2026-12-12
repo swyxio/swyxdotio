@@ -135,20 +135,17 @@ test('request validation rejects oversized chunked JSON and invalid questions', 
 		/body-size/
 	);
 });
-test('same-origin, availability, rate and budget gates stop before inference', async () => {
-	for (const condition of ['origin', 'dev', 'limiter', 'rate', 'budget', 'ip']) {
+test('same-origin, availability, and rate gates stop before inference', async () => {
+	for (const condition of ['origin', 'dev', 'limiter', 'rate', 'ip']) {
 		const { env, options, calls } = setup();
 		let req = request();
 		if (condition === 'origin') req = request('question', { origin: 'https://evil.example' });
 		if (condition === 'dev') options.dev = true;
 		if (condition === 'limiter') delete env.SEARCH_ASK_RATE_LIMITER;
 		if (condition === 'rate') env.SEARCH_ASK_RATE_LIMITER.limit = async () => ({ success: false });
-		if (condition === 'budget') options.reserveBudget = async () => false;
 		if (condition === 'ip') req.headers.delete('cf-connecting-ip');
 		const response = await handleAssistantSearch(req, new URL(req.url), env, options);
 		assert.equal(response.status, condition === 'origin' ? 403 : condition === 'rate' ? 429 : 503);
-		if (condition === 'budget')
-			assert.match((await response.json()).error, /regular search still works/);
 		assert.equal(calls.length, 0);
 	}
 });
@@ -198,6 +195,7 @@ test('one reserved non-thinking model call streams safe tokens and bounded passa
 		'Choose a topic [1]. '
 	);
 	assert.equal(events.at(-1).data.status, 'complete');
+	assert.ok(events.at(-1).data.budgetMs >= 0);
 	assert.equal(calls.length, 1);
 	assert.equal(calls[0][0], '@cf/google/gemma-4-26b-a4b-it');
 	const input = calls[0][1];
@@ -377,10 +375,7 @@ test('two subjects share one model call and one budget reservation, with stage t
 	options.loadCatalog = async () => createSearchIndex(projectSearchCatalog(docs), docs);
 	const req = request('Compare Public Learning with Creative Practice');
 	const response = await handleAssistantSearch(req, new URL(req.url), env, options);
-	assert.match(
-		response.headers.get('Server-Timing'),
-		/^catalog;dur=[\d.]+, retrieval;dur=[\d.]+, budget;dur=[\d.]+$/
-	);
+	assert.match(response.headers.get('Server-Timing'), /^catalog;dur=[\d.]+, retrieval;dur=[\d.]+$/);
 	assert.match(await response.text(), /"status":"complete"/);
 	assert.equal(calls.length, 1);
 	assert.equal(reservations.length, 1);
@@ -411,7 +406,25 @@ test('EOF without DONE flushes the last provider frame and grouped chunk boundar
 		.map((f) => JSON.parse(f.split('data: ')[1]));
 	assert.equal(events.map((e) => e.text ?? '').join(''), 'Hi [1]');
 	assert.deepEqual(
-		events.filter((e) => e.status),
-		[{ status: 'complete' }]
+		events.filter((e) => e.status).map((e) => e.status),
+		['complete']
 	);
+});
+
+test('readers receive evidence while budget is pending, and a denial or cancellation prevents inference', async () => {
+	for (const cancel of [false, true]) {
+		const { env, options, calls } = setup();
+		const budget = Promise.withResolvers();
+		options.reserveBudget = () => budget.promise;
+		const req = request();
+		const response = await handleAssistantSearch(req, new URL(req.url), env, options);
+		const reader = response.body.getReader();
+		assert.match(new TextDecoder().decode((await reader.read()).value), /^event: sources/);
+		if (cancel) await reader.cancel();
+		budget.resolve(cancel);
+		if (!cancel)
+			assert.match(new TextDecoder().decode((await reader.read()).value), /"status":"unavailable"/);
+		await new Promise((resolve) => setImmediate(resolve));
+		assert.equal(calls.length, 0);
+	}
 });

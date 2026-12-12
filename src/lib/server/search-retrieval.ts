@@ -16,6 +16,45 @@ export type AssistantSource = {
 	text: string;
 };
 
+// Prefer windows covering several distinct query terms over the first incidental match.
+// Excerpts already contain plain text. Never splice across the lead/body omission.
+export function passagePreview(text: string, question: string) {
+	const words = new Set(terms(question.replace(/\b(?:give|one|two|each|essay|specific)\b/gi, ' ')));
+	const limit = 240;
+	let best = '',
+		score = -1;
+	for (const piece of text.split('\n…\n')) {
+		// Score complete sentence starts as well as windows inside long paragraphs.
+		const starts = new Set([0]);
+		for (const match of piece.matchAll(/[.!?]\s+|[\p{L}\p{N}]+/gu)) {
+			if (/^[.!?]/.test(match[0])) starts.add(match.index + match[0].length);
+			else if (match.index > limit && words.has(terms(match[0])[0]))
+				starts.add(piece.indexOf(' ', match.index - 55) + 1);
+		}
+		for (const left of starts) {
+			let right = Math.min(left + limit, piece.length);
+			const boundary = piece.lastIndexOf(' ', right);
+			if (right < piece.length && boundary > left) right = boundary;
+			// The prompt's byte cap can cut off a word even inside this window.
+			const end = piece.slice(left, right).match(/^([\s\S]{70,}[.!?])(?:\s|$)/u);
+			if (end) right = left + end[1].length;
+			const excerpt = piece.slice(left, right);
+			const tokens = terms(excerpt);
+			const hits = new Set(tokens.filter((word) => words.has(word)));
+			// Prefer a definition or example and keep the matching words near the front.
+			const first = tokens.findIndex((word) => words.has(word));
+			const weight =
+				first < 0 ? 0 : hits.size * 2 + Number(excerpt.includes(':')) + 1 / (2 + first);
+			if (weight > score) {
+				const clipped = right < piece.length && !/[.!?]$/.test(excerpt);
+				best = (left ? '…' : '') + excerpt.replace(/ +([.,:;!?])/g, '$1') + (clipped ? '…' : '');
+				score = weight;
+			}
+		}
+	}
+	return best;
+}
+
 const maxSources = 4;
 const maxPerArticle = 2;
 const encoder = new TextEncoder();
@@ -85,7 +124,8 @@ function subjects(catalog: Catalog, text: string) {
 	}));
 }
 
-const referenceHeading = /^(related links|references|further references|resources|links)$/i;
+const referenceHeading =
+	/^(related links|related reads|references|further references|resources|links)$/i;
 function rankedPassages(catalog: Catalog, query: ParsedQuery) {
 	const allowed = constraints(catalog, query);
 	const eligible = (p: Passage) =>
@@ -142,7 +182,12 @@ function excerpt(passage: Passage, lead: Passage | undefined, query: ParsedQuery
 	return prefix + truncate(snippet.map((part) => part.text).join(''), available);
 }
 
+export function hasEligibleWriting(catalog: Catalog, query: ParsedQuery) {
+	return catalog.records.some((r) => r.type === 'article' && !mismatches(r, query.filters).length);
+}
 export function retrieveAssistantSources(catalog: Catalog, query: ParsedQuery) {
+	// Impossible year, topic or content filters need no Markdown or BM25 work.
+	if (!hasEligibleWriting(catalog, query)) return [];
 	const { passages, allowed } = rankedPassages(catalog, query);
 	const sources: AssistantSource[] = [];
 	const documents = new Map<string, number>();

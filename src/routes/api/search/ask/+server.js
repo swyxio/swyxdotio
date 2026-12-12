@@ -7,7 +7,7 @@ import { reserveAiBudget } from '$lib/server/ai-budget.js';
 export async function POST({ request, url, fetch, platform }) {
 	return handleAssistantSearch(request, url, platform?.env, {
 		dev,
-		loadCatalog: () => loadSearchCatalog(fetch, platform),
+		loadCatalog: (query) => loadSearchCatalog(fetch, platform, query),
 		reserveBudget: reserveAiBudget
 	});
 }

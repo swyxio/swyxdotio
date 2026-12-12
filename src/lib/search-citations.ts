@@ -1,3 +1,4 @@
+import { Lexer, type Token, type Tokens } from 'marked';
 export type AnswerSource = {
 	id: number;
 	title: string;
@@ -7,12 +8,18 @@ export type AnswerSource = {
 };
 
 type Citation = { number: number; url: string; label: string; previews: string[] };
-type Part = string | Citation;
+export type AnswerPart =
+	| string
+	| Citation
+	| {
+			tag: 'p' | 'ul' | 'ol' | 'li' | 'strong' | 'em' | 'code';
+			children: AnswerPart[];
+	  };
 
 // One visible number per destination. Distinct anchors in one article remain separate.
 export function citeAnswer(answer: string, sources: AnswerSource[]) {
 	const citations = new Map<string, Citation>();
-	const parts: Part[] = [];
+
 	function cite(source: AnswerSource) {
 		let citation = citations.get(source.url);
 		if (!citation) {
@@ -29,19 +36,53 @@ export function citeAnswer(answer: string, sources: AnswerSource[]) {
 		return citation;
 	}
 
-	// Gemma can emit both [1, 2] and [1] [2]. A partial marker stays text until complete.
-	let cursor = 0;
-	for (const match of answer.matchAll(/\[\d+(?:,\s*\d+)*\](?:[ \t]*\[\d+(?:,\s*\d+)*\])*/g)) {
-		parts.push(answer.slice(cursor, match.index));
-		const group = new Set<Citation>();
-		for (const id of match[0].match(/\d+/g) ?? []) {
-			const source = sources.find((s) => s.id === Number(id));
-			if (source) group.add(cite(source));
+	function inline(answer: string) {
+		const parts: AnswerPart[] = [];
+		// Gemma can emit both [1, 2] and [1] [2]. A partial marker stays text until complete.
+		let cursor = 0;
+		for (const match of answer.matchAll(/\[\d+(?:,\s*\d+)*\](?:[ \t]*\[\d+(?:,\s*\d+)*\])*/g)) {
+			parts.push(answer.slice(cursor, match.index));
+			const group = new Set<Citation>();
+			for (const id of match[0].match(/\d+/g) ?? []) {
+				const source = sources.find((s) => s.id === Number(id));
+				if (source) group.add(cite(source));
+			}
+			parts.push(...group);
+			cursor = match.index + match[0].length;
 		}
-		parts.push(...group);
-		cursor = match.index + match[0].length;
+		parts.push(answer.slice(cursor));
+
+		return parts;
 	}
-	parts.push(answer.slice(cursor));
+	// Allow only structural formatting. Never use model-provided HTML, URLs or attributes.
+	function render(tokens: Token[]): AnswerPart[] {
+		const parts: AnswerPart[] = [];
+		for (const token of tokens) {
+			if (token.type === 'space' || token.type === 'def') continue;
+			if (token.type === 'list') {
+				const list = token as Tokens.List;
+				parts.push({
+					tag: list.ordered ? 'ol' : 'ul',
+					children: list.items.map((item) => ({ tag: 'li', children: render(item.tokens) }))
+				});
+			} else if (token.type === 'code' || token.type === 'codespan') {
+				parts.push({
+					tag: 'code',
+					children: [token.type === 'code' ? token.text : token.raw.replace(/^`+|`+$/g, '')]
+				});
+			} else if ('tokens' in token && token.tokens) {
+				const children = render(token.tokens);
+				const tag = token.type === 'heading' ? 'strong' : token.type;
+				if (tag === 'strong' || tag === 'em' || tag === 'paragraph')
+					parts.push({ tag: tag === 'paragraph' ? 'p' : tag, children });
+				else parts.push(...children);
+			} else if (token.type !== 'image' && token.type !== 'html') {
+				parts.push(...inline(token.type === 'escape' ? token.text : token.raw));
+			}
+		}
+		return parts;
+	}
+	const parts = render(Lexer.lex(answer));
 	// For an uncited answer, readers can still inspect what the assistant saw.
 	if (!citations.size) sources.forEach(cite);
 	return { parts, citations: [...citations.values()] };
