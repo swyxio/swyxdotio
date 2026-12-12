@@ -1,12 +1,18 @@
-// One site-wide room. Neither nicknames nor IP addresses establish identity.
+import { validOwnerToken, issueOwnerToken } from './owner.js';
+import {
+	CHAT_NICK_LIMIT,
+	OWNER_NICK,
+	normalizeGuestNick,
+	isReservedChatNick
+} from '../../src/lib/chat-nick.js';
+
+// Only the server can grant the owner alias. Guest nicknames are unverified.
 export const CHAT_RETENTION_MS = 48 * 60 * 60 * 1000;
 export const CHAT_HISTORY_LIMIT = 150;
 export const CHAT_FRAME_LIMIT = 4096;
 export const CHAT_MESSAGE_LIMIT = 500;
-export const CHAT_NICK_LIMIT = 24;
 const MESSAGE_INTERVAL_MS = 3000;
 const ROOM_LIMIT = 256;
-const CONTROL = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u;
 const TEXT_CONTROL = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u;
 const REQUEST_ID = /^[a-zA-Z0-9_-]{1,64}$/;
 
@@ -20,24 +26,30 @@ export function parseChatMessage(raw) {
 		return null;
 	try {
 		const frame = JSON.parse(raw);
-		if (!frame || typeof frame !== 'object' || frame.type !== 'message') return null;
-		if (typeof frame.requestId !== 'string' || !REQUEST_ID.test(frame.requestId)) return null;
-		if (typeof frame.nick !== 'string' || typeof frame.text !== 'string') return null;
-		const nick = frame.nick.trim();
-		const text = frame.text.trim();
+		if (!frame || !['message', 'identify'].includes(frame.type)) return null;
+		const { requestId, ownerToken, ownerHandle } = frame;
+		if (typeof requestId !== 'string' || !REQUEST_ID.test(requestId)) return null;
+		const invalid = {
+			error: 'Please use a name and a message within the character limits.',
+			requestId
+		};
+		const identify = frame.type === 'identify';
+		if (!identify && typeof frame.text !== 'string') return null;
+		const text = identify ? null : frame.text.trim();
+		if (!identify && (!text || text.length > CHAT_MESSAGE_LIMIT || TEXT_CONTROL.test(text)))
+			return invalid;
+		if (!identify && typeof ownerToken === 'string') return { requestId, ownerToken, text };
 		if (
-			!nick ||
-			nick.length > CHAT_NICK_LIMIT ||
-			CONTROL.test(nick) ||
-			!text ||
-			text.length > CHAT_MESSAGE_LIMIT ||
-			TEXT_CONTROL.test(text)
+			typeof ownerHandle === 'string' &&
+			ownerHandle.length &&
+			ownerHandle.length <= CHAT_NICK_LIMIT
 		)
-			return {
-				error: 'Please use a name and a message within the character limits.',
-				requestId: frame.requestId
-			};
-		return { requestId: frame.requestId, nick, text };
+			return { requestId, ownerHandle, text };
+		if (identify || ownerHandle !== undefined || typeof frame.nick !== 'string') return invalid;
+		const nick = normalizeGuestNick(frame.nick);
+		if (!nick && frame.nick.length <= CHAT_NICK_LIMIT && isReservedChatNick(frame.nick))
+			return { requestId, ownerHandle: frame.nick, text };
+		return nick ? { requestId, nick, text } : invalid;
 	} catch {
 		return null;
 	}
@@ -62,11 +74,36 @@ export class ChatRoom {
 			id TEXT PRIMARY KEY,
 			nick TEXT NOT NULL,
 			text TEXT NOT NULL,
-			created_at INTEGER NOT NULL
+			created_at INTEGER NOT NULL,
+			is_owner INTEGER NOT NULL DEFAULT 0
 		)`);
+		// Old rows are always guests, even if someone previously used the exact alias.
+		const columns = this.ctx.storage.sql.exec('PRAGMA table_info(chat_messages)').toArray();
+		if (!columns.some((column) => column.name === 'is_owner')) {
+			this.ctx.storage.sql.exec(
+				'ALTER TABLE chat_messages ADD COLUMN is_owner INTEGER NOT NULL DEFAULT 0'
+			);
+		}
 		this.ctx.storage.sql.exec(
 			'CREATE INDEX IF NOT EXISTS chat_messages_created_at ON chat_messages(created_at)'
 		);
+	}
+
+	recentMessages() {
+		// Filter and delete stale rows even if Cloudflare delayed an alarm.
+		this.deleteExpired(Date.now());
+		return this.ctx.storage.sql
+			.exec(
+				'SELECT id, nick, text, created_at AS createdAt, is_owner FROM chat_messages ORDER BY created_at DESC, id DESC LIMIT ?',
+				CHAT_HISTORY_LIMIT
+			)
+			.toArray()
+			.reverse()
+			.map(({ is_owner, ...row }) => ({
+				...row,
+				nick: is_owner ? OWNER_NICK : normalizeGuestNick(row.nick) || 'guest',
+				owner: is_owner === 1
+			}));
 	}
 
 	async fetch(request) {
@@ -81,15 +118,7 @@ export class ChatRoom {
 			return new Response('Chat room is full', { status: 503 });
 		}
 
-		// Filter and delete stale rows even if Cloudflare delayed an alarm.
-		this.deleteExpired(Date.now());
-		const rows = this.ctx.storage.sql
-			.exec(
-				'SELECT id, nick, text, created_at AS createdAt FROM chat_messages ORDER BY created_at DESC, id DESC LIMIT ?',
-				CHAT_HISTORY_LIMIT
-			)
-			.toArray()
-			.reverse();
+		const rows = this.recentMessages();
 		const pair = new WebSocketPair();
 		const [client, server] = Object.values(pair);
 		this.ctx.acceptWebSocket(server);
@@ -145,6 +174,22 @@ export class ChatRoom {
 				});
 				return;
 			}
+			// Count failed owner attempts against the same per-address limit as sends.
+			const token = 'ownerHandle' in input ? issueOwnerToken(this.env, input.ownerHandle) : null;
+			const owner = Boolean(token) || validOwnerToken(this.env, input.ownerToken);
+			if (!input.nick && !owner) {
+				send(socket, {
+					type: 'error',
+					requestId: input.requestId,
+					code: 'reserved_nick',
+					message: 'That nickname is reserved. Please choose another.'
+				});
+				return;
+			}
+			if (input.text === null) {
+				send(socket, { type: 'ack', requestId: input.requestId, ownerToken: token });
+				return;
+			}
 			// Schedule first: if an invocation ends between these operations, an
 			// empty alarm is harmless; an unscheduled persisted message is not.
 			const due = now + CHAT_RETENTION_MS;
@@ -152,16 +197,18 @@ export class ChatRoom {
 			if (existing === null || existing > due) await this.ctx.storage.setAlarm(due);
 			const message = {
 				id: crypto.randomUUID(),
-				nick: input.nick,
+				nick: owner ? OWNER_NICK : input.nick,
+				owner,
 				text: input.text,
 				createdAt: Date.now()
 			};
 			this.ctx.storage.sql.exec(
-				'INSERT INTO chat_messages (id, nick, text, created_at) VALUES (?, ?, ?, ?)',
+				'INSERT INTO chat_messages (id, nick, text, created_at, is_owner) VALUES (?, ?, ?, ?, ?)',
 				message.id,
 				message.nick,
 				message.text,
-				message.createdAt
+				message.createdAt,
+				Number(owner)
 			);
 			// Only successful sends start the cooldown. Re-read the attachment to
 			// preserve frame-limit updates from any overlapping rejected send.
@@ -194,7 +241,12 @@ export class ChatRoom {
 					// An unavailable notification must not undo a stored chat message.
 				}
 			}
-			send(socket, { type: 'ack', requestId: input.requestId, id: message.id });
+			send(socket, {
+				type: 'ack',
+				requestId: input.requestId,
+				id: message.id,
+				...(token && { ownerToken: token })
+			});
 		} catch {
 			// Never log public message contents or network identifiers.
 			send(socket, {

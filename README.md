@@ -166,6 +166,18 @@ scrolling. The sitewide roster counts connected reader tabs by validated public 
 to each occupied page and the unverified nicknames there; the count excludes the current tab and
 is not a count of unique people. Chat nicknames and current public pages are visible to other
 admitted readers, even before a chat message is sent.
+
+Chat reserves names containing `swyx`, including common lookalikes. Set `CHAT_OWNER_HANDLE` and
+an independent random `CHAT_OWNER_SIGNING_KEY` as secrets on the **presence Worker** (locally,
+use `.dev.vars`). The case-sensitive handle must contain `swyx` and fit the 24-character limit.
+Without both secrets the name stays reserved. Anyone who knows the handle can post as the owner.
+
+Enter the handle as a nickname and press Enter, choose **verify**, or send a message. The field
+stays private until cleared or verified. A successful check replaces the handle with **swyx**
+in gold and gives this tab a 12-hour signed token for chat and live readers. Clearing the field
+or reloading ends the tab's session. Guest names update on blur or Enter. Only confirmed guest
+names are saved locally. Deploy the presence Worker before the main site when changing this protocol.
+
 New chat messages can show a local unread badge while the presence connection is active; the
 badge clears when the chat is visible. It is per tab, best effort, and does not send push notifications.
 Cursor movement, one of `👋 ❤️ 💡 😂 ✨`, and a fixed share sparkle stay within the same page.
@@ -188,8 +200,8 @@ APIs, feeds, errors, private articles, and arbitrary attacker-controlled keys ca
 ### Deploy and develop
 
 The Durable Object is an auxiliary Worker because the SvelteKit adapter owns the generated main
-Worker entrypoint. Its declarative SQLite export lives in `wrangler.presence.toml`; SQLite is used
-for the Durable Object class declaration only and the application performs no SQL writes.
+Worker entrypoint. The bindings live in `wrangler.presence.toml`. Only ChatRoom stores messages in SQLite,
+with a 48-hour retention period. PresenceRoom keeps reader state in socket attachments.
 
 ```sh
 # Local: build the SvelteKit Worker, then run both Workers together
