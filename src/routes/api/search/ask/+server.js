@@ -9,7 +9,9 @@ export async function POST({ request, url, fetch, platform }) {
 	return handleAssistantSearch(request, url, platform?.env, {
 		dev,
 		loadCatalog: (query) => loadSearchCatalog(fetch, platform, query),
-		semantic: (catalog, text) => semanticMatches(catalog, platform, text),
+		// A cold vector lookup can outlast the 900 ms typeahead window.
+		// Bound it independently of the answer reservation and generation timers.
+		semantic: (catalog, text) => semanticMatches(catalog, platform, text, 5000),
 		reserveBudget: reserveAiBudget
 	});
 }
