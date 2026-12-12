@@ -64,7 +64,7 @@ function truncate(text: string, maxBytes: number) {
 	return text;
 }
 
-// Stemming is only for recognizing titles and headings. Literal filters still use the original text.
+// Stem words for relevance only. Literal filters still use the original text.
 const english = tokenizer.createTokenizer({
 	stemming: true,
 	stopWords: [...SEARCH_STOP_WORDS],
@@ -127,7 +127,33 @@ function subjects(catalog: Catalog, text: string) {
 const referenceHeading =
 	/^(related links|related reads|references|further references|resources|links)$/i;
 type SemanticLookup = () => Promise<{ id: string; score: number }[] | null>;
-async function rankedPassages(catalog: Catalog, query: ParsedQuery, semantic?: SemanticLookup) {
+type Retrieval = {
+	initial: AssistantSource[];
+	provisional?: boolean;
+	refine?: () => Promise<AssistantSource[]>;
+};
+
+// Orama falls back to any matching term. A single incidental word in a long
+// question shouldn't outrank a close paraphrase. Keep exact headings pinned.
+function strongMatch(passage: Passage, text: string) {
+	const words = headingWords(text);
+	const question = new Set(words);
+	const match = new Set(
+		headingWords([passage.record.title, passage.heading, passage.text].join(' '))
+	);
+	return (
+		phraseStart(words, headingWords(passage.heading)) >= 0 ||
+		[...question].filter((word) => match.has(word)).length * 2 >= question.size
+	);
+}
+
+export function prepareAssistantSources(
+	catalog: Catalog,
+	query: ParsedQuery,
+	semantic?: SemanticLookup
+): Retrieval {
+	// Impossible year, topic or content filters need no Markdown or BM25 work.
+	if (!hasEligibleWriting(catalog, query)) return { initial: [] };
 	const allowed = constraints(catalog, query);
 	const eligible = (p: Passage) =>
 		p.record.type === 'article' &&
@@ -167,34 +193,45 @@ async function rankedPassages(catalog: Catalog, query: ParsedQuery, semantic?: S
 	}
 	const substantive = [...ranked].filter((p) => !referenceHeading.test(p.heading));
 	const passages = substantive.length ? substantive : [...ranked];
-	// Preserve explicit titles, comparisons and literal searches. Empty retrieval stays free.
+	const select = (ranked: Iterable<Passage>) => selectSources(catalog, query, allowed, ranked);
+	// Explicit titles, comparisons, literals and empty searches need no embedding.
 	if (
-		semantic &&
-		passages.length &&
-		groups.length === 1 &&
-		!groups[0].record &&
-		!query.phrases.length
-	) {
-		const related = await semantic();
-		// Keep the best lexical result and reserve at most two slots for paraphrases.
-		// Recheck the same scope on both lists before applying the shared source and byte caps.
-		const extras = new Set<Passage>();
-		for (const { id, score } of related ?? []) {
-			const p = catalog.passages[Number(id)];
-			if (
-				!p ||
-				score < 0.65 ||
-				p === passages[0] ||
-				!eligible(p) ||
-				referenceHeading.test(p.heading)
-			)
-				continue;
-			extras.add(p);
-			if (extras.size === 2) break;
+		!semantic ||
+		!passages.length ||
+		groups.length !== 1 ||
+		groups[0].record ||
+		query.phrases.length
+	)
+		return { initial: select(passages) };
+
+	const first = passages[0];
+	const pinned = strongMatch(first, query.text);
+	return {
+		initial: select([first]),
+		provisional: !pinned,
+		async refine() {
+			const related = await semantic().catch(() => null);
+			const extras = new Set<Passage>();
+			for (const { id, score } of related ?? []) {
+				const p = catalog.passages[Number(id)];
+				if (!p || score < 0.65 || !eligible(p) || referenceHeading.test(p.heading)) continue;
+				if (pinned && p === first) continue;
+				extras.add(p);
+				if (extras.size === 2) break;
+			}
+			// Only a pinned first source has already been given a citation number.
+			return select(new Set([...(pinned ? [first] : []), ...extras, ...passages]));
 		}
-		if (extras.size) return { passages: new Set([passages[0], ...extras, ...passages]), allowed };
-	}
-	return { passages, allowed };
+	};
+}
+
+export async function retrieveAssistantSources(
+	catalog: Catalog,
+	query: ParsedQuery,
+	semantic?: SemanticLookup
+) {
+	const plan = prepareAssistantSources(catalog, query, semantic);
+	return plan.refine ? plan.refine() : plan.initial;
 }
 
 // Reserve room for the matching words even when the section lead is long.
@@ -214,14 +251,12 @@ function excerpt(passage: Passage, lead: Passage | undefined, query: ParsedQuery
 export function hasEligibleWriting(catalog: Catalog, query: ParsedQuery) {
 	return catalog.records.some((r) => r.type === 'article' && !mismatches(r, query.filters).length);
 }
-export async function retrieveAssistantSources(
+function selectSources(
 	catalog: Catalog,
 	query: ParsedQuery,
-	semantic?: SemanticLookup
+	allowed: ReturnType<typeof constraints>,
+	passages: Iterable<Passage>
 ) {
-	// Impossible year, topic or content filters need no Markdown or BM25 work.
-	if (!hasEligibleWriting(catalog, query)) return [];
-	const { passages, allowed } = await rankedPassages(catalog, query, semantic);
 	const sources: AssistantSource[] = [];
 	const documents = new Map<string, number>();
 	let remaining = 4000;

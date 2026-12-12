@@ -401,10 +401,10 @@
 	},
 	"src/routes/search/+page.svelte": {
 		"svelte/no-navigation-without-resolve": {
-			"count": 4
+			"count": 3
 		},
 		"svelte/require-each-key": {
-			"count": 3
+			"count": 1
 		}
 	},
 	"src/routes/subscribe/+page.svelte": {

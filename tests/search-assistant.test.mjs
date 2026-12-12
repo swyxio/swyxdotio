@@ -314,7 +314,7 @@ test('specific questions favor passages matching the complete query before parti
 	assert(sources.every((s) => s.title === 'CFP Advice'));
 });
 
-test('filtered answers use only eligible passages and never spend for excluded evidence', async () => {
+test('filtered answers use only eligible passages and never spend for excluded passages', async () => {
 	const docs = [
 		{
 			title: 'One',
@@ -411,7 +411,7 @@ test('EOF without DONE flushes the last provider frame and grouped chunk boundar
 	);
 });
 
-test('readers receive evidence while budget is pending, and a denial or cancellation prevents inference', async () => {
+test('readers receive passages while budget is pending, and a denial or cancellation prevents inference', async () => {
 	for (const cancel of [false, true]) {
 		const { env, options, calls } = setup();
 		const budget = Promise.withResolvers();
@@ -459,3 +459,93 @@ test('a timed-out budget cannot start late inference or send a second completion
 	await new Promise((r) => setImmediate(r));
 	assert.equal(calls.length, 0);
 });
+
+test(
+	'keyword preview precedes a delayed lookup and the final ranked sources match the prompt',
+	{ timeout: 2000 },
+	async () => {
+		const docs = [
+			{
+				title: 'React',
+				slug: 'react',
+				content: 'A discussion of the world outside React and how libraries evolve.'
+			},
+			{
+				title: 'Help Timeouts',
+				slug: 'help',
+				content: 'Set a time limit for struggling, then ask a colleague for assistance.'
+			}
+		];
+		const index = createSearchIndex(projectSearchCatalog(docs), docs);
+		const help = index.passages.find((p) => !p.metadata && p.record.slug === 'help');
+		for (const pinned of [false, true]) {
+			const { env, options, calls, reservations } = setup();
+			const gate = Promise.withResolvers();
+			options.loadCatalog = async () => index;
+			options.semantic = () => gate.promise;
+			const req = request(pinned ? 'React' : 'When should I reach outside my team if stuck?');
+			const response = await handleAssistantSearch(req, new URL(req.url), env, options);
+			const reader = response.body.getReader();
+			const read = async () =>
+				JSON.parse(new TextDecoder().decode((await reader.read()).value).split('data: ')[1]);
+			const initial = await read();
+			assert.equal(initial.pending, true);
+			assert.equal(initial.provisional, !pinned);
+			assert.equal(initial.sources[0].url, '/react');
+			assert.equal(initial.sources[0].text, undefined);
+			assert.equal(reservations.length, 0);
+			gate.resolve([{ id: help.id, score: 0.8 }]);
+			const final = await read();
+			assert.equal(final.pending, false);
+			assert.deepEqual(
+				final.sources.map((s) => s.url),
+				pinned ? ['/react', '/help'] : ['/help', '/react']
+			);
+			if (pinned) assert.deepEqual(final.sources[0], initial.sources[0]);
+			assert.deepEqual(
+				final.sources.map((s) => s.id),
+				[1, 2]
+			);
+			assert.ok((await read()).text);
+			const done = await read();
+			assert.equal(done.status, 'complete');
+			assert.equal(typeof done.semanticMs, 'number');
+			assert.equal(calls.length, 1);
+			const prompt = JSON.parse(calls[0][1].messages[1].content);
+			assert.deepEqual(
+				prompt.excerpts.map((s) => [s.id, s.title]),
+				final.sources.map((s) => [s.id, s.title])
+			);
+		}
+	}
+);
+
+test(
+	'cancel during semantic retrieval prevents answer spending and a failed lookup keeps keyword results',
+	{ timeout: 2000 },
+	async () => {
+		for (const cancel of [false, true]) {
+			const { env, options, calls, reservations } = setup();
+			const gate = Promise.withResolvers();
+			options.semantic = () => gate.promise;
+			const req = request();
+			const response = await handleAssistantSearch(req, new URL(req.url), env, options);
+			const reader = response.body.getReader();
+			assert.match(new TextDecoder().decode((await reader.read()).value), /"pending":true/);
+			if (cancel) await reader.cancel();
+			gate.reject(Error('lookup failed'));
+			if (!cancel) {
+				assert.match(
+					new TextDecoder().decode((await reader.read()).value),
+					/cfp-advice#pick-a-topic/
+				);
+				while (!(await reader.read()).done) {
+					/* drain answer */
+				}
+			}
+			await new Promise((resolve) => setImmediate(resolve));
+			assert.equal(calls.length, cancel ? 0 : 1);
+			assert.equal(reservations.length, cancel ? 0 : 1);
+		}
+	}
+);

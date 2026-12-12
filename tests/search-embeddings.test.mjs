@@ -254,3 +254,110 @@ test('a short search deadline cannot cut off an assistant sharing the same looku
 	assert.equal((await answer)[0].id, passage.id);
 	assert.equal(reads, 1);
 });
+
+test('late embeddings survive slow or failed KV persistence and avoid repeat charges', async () => {
+	const {
+		semanticMatches: lookup,
+		encodeVectorSnapshot,
+		embeddingKey,
+		embeddingText,
+		VECTOR_SNAPSHOT_KEY
+	} = await import('../src/lib/server/search-embeddings.js?late-completion');
+	const db = database();
+	const catalog = createSearchIndex(
+		projectSearchCatalog([{ title: 'Practice', slug: 'practice' }])
+	);
+	const passage = catalog.passages[0];
+	const vector = [127, ...Array(383).fill(0)];
+	const snapshot = encodeVectorSnapshot(new Map([[embeddingKey(embeddingText(passage)), vector]]));
+	const inference = Promise.withResolvers(),
+		write = Promise.withResolvers();
+	const jobs = [];
+	let reads = 0,
+		calls = 0,
+		writes = 0;
+	const platform = {
+		context: {
+			waitUntil(job) {
+				jobs.push(job);
+			}
+		},
+		env: {
+			READ_COUNTERS: db,
+			AI: {
+				async run() {
+					calls++;
+					return inference.promise;
+				}
+			},
+			CONTENT_MANIFEST: {
+				async get(key) {
+					if (key === VECTOR_SNAPSHOT_KEY) return snapshot;
+					assert.match(key, /^search-query:[a-f0-9]{64}$/);
+					reads++;
+					return 'malformed';
+				},
+				async put(key, value) {
+					writes++;
+					assert.deepEqual(JSON.parse(value), vector);
+					return write.promise;
+				}
+			}
+		}
+	};
+	assert.equal(await lookup(catalog, platform, 'public practice', 5), null);
+	assert.equal(calls, 1);
+	inference.resolve({ data: [vector] });
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.equal(writes, 1);
+	assert.equal((await lookup(catalog, platform, 'public practice', 100))?.[0].id, passage.id);
+	write.reject(Error('KV unavailable'));
+	await Promise.all(jobs);
+	assert.equal((await lookup(catalog, platform, 'public practice'))[0].id, passage.id);
+	assert.deepEqual({ reads, calls, writes }, { reads: 1, calls: 1, writes: 1 });
+	assert.equal(
+		db.raw.prepare('SELECT reserved_micros FROM search_embedding_budget').get().reserved_micros,
+		INPUT_RESERVATION_MICROS
+	);
+	db.raw.close();
+});
+
+test('completed vectors expire, the query cache is bounded and failed lookups can retry', async (t) => {
+	const {
+		semanticMatches: lookup,
+		encodeVectorSnapshot,
+		embeddingKey,
+		embeddingText,
+		VECTOR_SNAPSHOT_KEY
+	} = await import('../src/lib/server/search-embeddings.js?query-expiration');
+	t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+	const catalog = createSearchIndex(
+		projectSearchCatalog([{ title: 'Practice', slug: 'practice' }])
+	);
+	const passage = catalog.passages[0];
+	const vector = [127, ...Array(383).fill(0)];
+	const snapshot = encodeVectorSnapshot(new Map([[embeddingKey(embeddingText(passage)), vector]]));
+	let reads = 0;
+	const env = {
+		AI: {},
+		READ_COUNTERS: {},
+		CONTENT_MANIFEST: {
+			async get(key) {
+				if (key === VECTOR_SNAPSHOT_KEY) return snapshot;
+				if (++reads === 1) throw Error('Transient failure');
+				return JSON.stringify(vector);
+			}
+		}
+	};
+	const find = (q) => lookup(catalog, { env }, q);
+	assert.equal(await find('first'), null);
+	assert.equal((await find('first'))[0].id, passage.id);
+	await find('first');
+	assert.equal(reads, 2);
+	t.mock.timers.tick(5 * 60_000);
+	await find('first');
+	assert.equal(reads, 3);
+	for (let i = 0; i < 128; i++) await find('other ' + i);
+	await find('first');
+	assert.equal(reads, 132);
+});
