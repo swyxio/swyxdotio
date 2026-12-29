@@ -76,13 +76,15 @@
 	});
 	$: if (data !== currentData) {
 		// A completed earlier navigation must not overwrite a newer edit.
-		if (navigationDraft === null || query === navigationDraft) query = formatQuery(data);
+		const committed = formatQuery(data);
+		const edited = navigationDraft !== null && query !== navigationDraft;
+		if (!edited && committed !== formatQuery(currentData)) query = committed;
 		currentData = data;
 		navigationDraft = null;
 		filtersOpen = false;
 	}
 	function changeOrder(order: string) {
-		const params = queryParams({ q: parsed.q, ...parsed.filters });
+		const params = queryParams(data);
 		if (order !== 'relevance') params.set('sort', order);
 		void goto(resolve('/search') + '?' + params);
 	}

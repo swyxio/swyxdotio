@@ -273,6 +273,8 @@ export function searchCatalog(
 	const { terms: query, ...publicParams } = params;
 	const { text } = query;
 	const needle = normalizeSearch(text);
+	// Require both the release and its product in hybrid lookups.
+	const release = identifiers(needle).length ? searchWords(searchTerms(needle).join(' ')) : [];
 	const allowed = constraints(catalog, query);
 	/** @param {SearchResult} r */
 	const selected = (r) =>
@@ -291,7 +293,7 @@ export function searchCatalog(
 			const seen = new Set();
 			return hits.filter((hit) => {
 				const passage = catalog.passages[Number(hit.id)];
-				if (!allowed.passage(passage)) return false;
+				if (!allowed.passage(passage, release)) return false;
 				const id = passage.record.id;
 				if (seen.has(id)) return false;
 				seen.add(id);
@@ -325,7 +327,6 @@ export function searchCatalog(
 		params,
 		years
 	);
-	const release = identifiers(needle).length ? searchWords(searchTerms(needle).join(' ')) : [];
 
 	/** @param {SearchResult} r */
 	const rank = (r) => {

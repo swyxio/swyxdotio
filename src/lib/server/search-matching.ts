@@ -38,7 +38,7 @@ export function lexicalHits(catalog: Catalog, text: string, answer = false) {
 	}
 	const hits = search(0);
 	// Typo tolerance must never turn a product version into another one.
-	if (identifiers(normalizeSearch(text)).length) return hits;
+	if (!answer && identifiers(normalizeSearch(text)).length) return hits;
 	if (hits.length) return hits;
 	if (answer || terms.length > 3) return search(1);
 	return text.length > 4 ? search(0, 2) : hits;
@@ -56,15 +56,11 @@ function literalPattern(text: string) {
 
 export function constraints(
 	catalog: Catalog,
-	query: Pick<ParsedQuery, 'excluded' | 'phrases' | 'excludedFilters'> & { text?: string }
+	query: Pick<ParsedQuery, 'excluded' | 'phrases' | 'excludedFilters'>
 ) {
-	// Hybrid results must also mention the product when a version is specified.
-	const needle = normalizeSearch(query.text ?? '');
-	const required = identifiers(needle).length ? searchWords(searchTerms(needle).join(' ')) : [];
-	function hasIdentifiers(p: Passage) {
+	function mentions(p: Passage, required: string[]) {
 		if (!required.length) return true;
-		const words = searchWords(p.searchable + ' ' + normalizeSearch(p.record.url));
-		return matchesWords(words, required);
+		return matchesWords(searchWords(p.searchable + ' ' + normalizeSearch(p.record.url)), required);
 	}
 	const phrases = query.phrases.map(literalPattern);
 	const excluded = query.excluded.map(literalPattern);
@@ -77,8 +73,8 @@ export function constraints(
 		document: (record: SearchResult) =>
 			!rejected.has(record.id) &&
 			!query.excludedFilters.some(({ key, value }) => matchesFilter(record, key, value)),
-		passage: (p: Passage) =>
-			phrases.every((pattern) => pattern.test(p.searchable)) && hasIdentifiers(p)
+		passage: (p: Passage, required: string[] = []) =>
+			phrases.every((pattern) => pattern.test(p.searchable)) && mentions(p, required)
 	};
 }
 

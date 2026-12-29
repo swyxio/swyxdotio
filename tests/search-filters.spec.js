@@ -658,9 +658,12 @@ test('date order is shareable, preserves the current query and filters and reset
 	await page.goto('/search?q=react&type=article&page=2');
 	await expect(page.locator('#notebook-search input[type=hidden][name=q]')).toBeAttached();
 	const sort = page.getByRole('combobox', { name: 'Sort by' });
+	const draft = page.locator('#full-search');
+	await draft.fill('"unsubmitted');
 	await sort.selectOption('newest');
 	await expect(page).toHaveURL(/sort=newest/);
 	await expect(page.locator('#notebook-search input[type=hidden][name=q]')).toBeAttached();
+	await expect(draft).toHaveValue('"unsubmitted');
 	const params = new URL(page.url()).searchParams;
 	expect(params.get('q')).toBe('react');
 	expect(params.get('type')).toBe('article');

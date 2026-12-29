@@ -1,7 +1,7 @@
 import { tokenizer } from '@orama/orama/components';
 import { mismatches, type ParsedQuery } from '../search-filters.ts';
 import { createIdeasSearchSnippet } from '../ideas-search-snippet.js';
-import { SEARCH_STOP_WORDS } from '../search-terms.js';
+import { identifiers, SEARCH_STOP_WORDS } from '../search-terms.js';
 import { normalizeSearch, type SearchResult } from '../site-search.js';
 import type { createSearchIndex } from './site-search.js';
 import { constraints, lexicalHits } from './search-matching.ts';
@@ -97,8 +97,8 @@ function titleTerms(record: SearchResult) {
 function comparisonParts(text: string) {
 	const comparison =
 		text.match(
-			/^(?:compare|contrast|(?:what(?:'s| is) the )?difference between)\s+(.+?)\s+(?:and|with|versus|vs\.?)\s+([^?!.]+)/i
-		) ?? text.match(/^(.+?)\s+(?:versus|vs\.?)\s+([^?!.]+)/i);
+			/^(?:compare|contrast|(?:what(?:'s| is) the )?difference between)\s+(.+?)\s+(?:and|with|versus|vs\.?)\s+([^?!\n]+)/i
+		) ?? text.match(/^(.+?)\s+(?:versus|vs\.?)\s+([^?!\n]+)/i);
 	return comparison ? comparison.slice(1, 3) : [text];
 }
 
@@ -155,15 +155,21 @@ export function prepareAssistantSources(
 	// Impossible year, topic or content filters need no Markdown or BM25 work.
 	if (!hasEligibleWriting(catalog, query)) return { initial: [] };
 	const allowed = constraints(catalog, query);
-	const eligible = (p: Passage) =>
-		p.record.type === 'article' &&
-		!p.metadata &&
-		p.text.length >= 40 &&
-		allowed.document(p.record) &&
-		allowed.passage(p) &&
-		!mismatches(p.record, query.filters).length;
+	// Compare each release independently. A source about the second release
+	// need not mention the first one or repeat the wording of the question.
+	const eligibleFor = (text: string) => {
+		const versions = identifiers(normalizeSearch(text));
+		return (p: Passage) =>
+			p.record.type === 'article' &&
+			!p.metadata &&
+			p.text.length >= 40 &&
+			allowed.document(p.record) &&
+			allowed.passage(p, versions) &&
+			!mismatches(p.record, query.filters).length;
+	};
 	const groups = subjects(catalog, query.text);
 	const lists = groups.map(({ text, record }) => {
+		const eligible = eligibleFor(text);
 		// Only constrain a comparison side to its named article. A standalone
 		// question can have a better section match than a generic title.
 		const required = groups.length > 1 ? record : undefined;
@@ -204,6 +210,7 @@ export function prepareAssistantSources(
 	)
 		return { initial: select(passages) };
 
+	const eligible = eligibleFor(groups[0].text);
 	const first = passages[0];
 	const pinned = strongMatch(first, query.text);
 	return {
