@@ -426,6 +426,7 @@ test('known writing opens while the full search is still pending', async ({ page
 		await expect(first).toHaveAttribute('href', '/shorter');
 		await expect(first).toHaveAttribute('aria-selected', 'true');
 		await expect(page.locator('.search-status')).toContainText('Title matches');
+		await expect(page.locator('dialog .search-empty')).toHaveCount(0);
 		await input.press('Enter');
 		await expect(page).toHaveURL(/\/shorter$/);
 	} finally {
