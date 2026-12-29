@@ -75,7 +75,7 @@
 
 <svelte:window on:keydown={keydown} on:click={outsideClick} />
 <nav
-	class="article-index"
+	class="article-index article-margin"
 	aria-label="Explore writing"
 	bind:this={root}
 	on:mouseenter={enter}
@@ -100,14 +100,12 @@
 			<a href="/">Home <span aria-hidden="true">↗</span></a>
 			{#if thread}
 				<p class="index-label">Follow a thread</p>
-				<div class="reading-thread">
-					<p class="thread-title">
-						<span class="thread-stamp" aria-hidden="true">✳</span>{thread.title}
-					</p>
-					{#each thread.articles as article (article.href)}
-						<a href={article.href}>{article.title}</a>
-					{/each}
-				</div>
+				<p class="thread-title">
+					<span class="thread-stamp" aria-hidden="true">✳</span>{thread.title}
+				</p>
+				{#each thread.articles as article (article.href)}
+					<a href={article.href}>{article.title}</a>
+				{/each}
 			{/if}
 			<p class="index-label">Featured reads</p>
 			{#each featured as essay (essay.href)}
@@ -183,11 +181,6 @@
 	.index-label:first-child {
 		margin-top: 0.15rem;
 	}
-	.reading-thread {
-		margin-left: 0.45rem;
-		padding-left: 0.65rem;
-		border-left: 2px solid var(--page-accent);
-	}
 	.thread-title {
 		display: flex;
 		align-items: baseline;
@@ -210,7 +203,6 @@
 	.index-content a {
 		display: block;
 		padding: 0.35rem 0.45rem;
-		border-radius: 0.25rem;
 		color: var(--page-text);
 		font-size: 0.875rem;
 		line-height: 1.4;
@@ -219,7 +211,7 @@
 	.index-content a:hover,
 	.index-content a:focus-visible {
 		color: var(--page-link);
-		background: var(--page-row-hover);
+		text-decoration: underline;
 	}
 	.direction {
 		display: block;
@@ -228,48 +220,20 @@
 	}
 	@media (min-width: 1200px) {
 		.article-index {
-			position: fixed;
-			top: min(9rem, 20vh);
-			left: max(1.25rem, calc((100vw - 72.5rem) / 2));
-			width: 13rem;
+			grid-column: 1;
+			justify-self: end;
 			margin: 0;
 		}
-		.index-panel {
-			position: static;
-			width: 100%;
-			max-height: 0;
-			border: 0;
-			border-radius: 0;
-			background: transparent;
-			box-shadow: none;
-			transition:
-				max-height 220ms ease,
-				opacity 180ms ease,
-				transform 180ms ease,
-				visibility 180ms;
-		}
 		.index-panel.open {
-			max-height: max(0px, min(calc(100vh - min(9rem, 20vh) - 60px), 38rem));
+			max-height: max(0px, min(calc(var(--margin-height) - 44px), 38rem));
 		}
-		.index-content {
-			padding: 0;
-		}
-		.index-label {
-			padding: 0;
-		}
-		.reading-thread {
-			margin-left: 0;
-		}
+		.index-content,
+		.index-label,
 		.thread-title {
-			padding-left: 0;
+			padding-inline: 0;
 		}
 		.index-content a {
 			padding: 0.3rem 0;
-		}
-		.index-content a:hover,
-		.index-content a:focus-visible {
-			background: transparent;
-			text-decoration: underline;
 		}
 	}
 </style>

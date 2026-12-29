@@ -163,12 +163,6 @@
 		.site-page.chat-space {
 			padding-left: 300px;
 		}
-		.site-page.chat-space :global(.article-index) {
-			left: max(calc(300px + 1.25rem), calc(300px + (100vw - 300px - 72.5rem) / 2));
-		}
-		.site-page.chat-space :global(.floating-toc) {
-			right: max(1.25rem, calc((100vw - 300px - 72.5rem) / 2));
-		}
 	}
 
 	.literary-footer {

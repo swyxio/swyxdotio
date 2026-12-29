@@ -1,8 +1,8 @@
 <script>
 	import { onMount } from 'svelte';
 
-	/** @type {{ toc: import('@svelte-put/toc').Toc, hasSections: boolean, startCollapsed?: boolean }} */
-	let { toc, hasSections, startCollapsed = false } = $props();
+	/** @type {{ toc: import('@svelte-put/toc').Toc, hasSections: boolean }} */
+	let { toc, hasSections } = $props();
 	let isOpen = $state(false);
 	let items = $derived([...toc.items.values()]);
 	let activeId = $state('');
@@ -40,7 +40,7 @@
 	});
 
 	onMount(() => {
-		isOpen = !startCollapsed && window.matchMedia('(min-width: 1200px)').matches;
+		isOpen = window.matchMedia('(min-width: 1200px)').matches;
 		window.addEventListener('scroll', scheduleActiveUpdate, { passive: true });
 		window.addEventListener('resize', scheduleActiveUpdate);
 		return () => {
@@ -62,7 +62,7 @@
 </svelte:head>
 
 {#if hasSections}
-	<nav class="floating-toc" class:annotated={startCollapsed} aria-label="Table of contents">
+	<nav class="floating-toc article-margin" aria-label="Table of contents">
 		<button
 			class="toc-toggle"
 			aria-expanded={isOpen}
@@ -85,64 +85,44 @@
 
 <style>
 	.floating-toc {
-		position: fixed;
-		right: max(1.25rem, calc((100vw - 72.5rem) / 2));
-		top: min(9rem, 20vh);
 		z-index: 30;
 		display: flex;
 		flex-direction: column;
-		width: min(13rem, calc(100vw - 2rem));
-		max-height: calc(100vh - min(9rem, 20vh) - 1rem);
-		padding: 0;
-		font: 0.8rem/1.5 var(--font-body);
-	}
-	.floating-toc.annotated {
-		background: var(--page-bg);
+		font: 0.8125rem/1.45 var(--font-body);
 	}
 	.toc-toggle {
 		display: flex;
-		justify-content: space-between;
-		gap: 0.5rem;
-		width: 100%;
+		align-items: center;
+		gap: 0.45rem;
 		min-height: 44px;
+		flex-shrink: 0;
 		color: var(--page-link);
 		font-weight: 600;
 		text-align: left;
 	}
 	ul {
 		min-height: 0;
-		max-height: min(20rem, 50vh);
-		margin: 0.75rem 0 0;
+		margin: 0;
 		padding: 0;
 		overflow-y: auto;
 		list-style: none;
 	}
-	li + li {
-		margin-top: 0.15rem;
-	}
 	.subheading {
-		padding-left: 0.75rem;
+		padding-left: 0.875rem;
 	}
 	a {
 		display: block;
-		padding: 0.3rem 0.6rem;
-		border-radius: 0.3rem;
+		padding: 0.32rem 0;
 		color: var(--page-muted);
 		text-decoration: none;
-		transition:
-			color 150ms,
-			background-color 150ms,
-			box-shadow 150ms;
 	}
 	a:hover {
-		background: var(--page-row-hover);
 		color: var(--page-text);
+		text-decoration: underline;
 	}
 	a[aria-current='location'] {
-		background: var(--page-accent-soft);
-		box-shadow: inset 3px 0 var(--page-accent);
 		color: var(--page-link);
-		font-weight: 600;
+		font-weight: 650;
 	}
 	a:focus-visible {
 		outline: 2px solid var(--page-link);
@@ -150,17 +130,20 @@
 	}
 	@media (max-width: 1199px) {
 		.floating-toc {
-			position: static;
-			max-height: none;
 			width: min(calc(100% - 2 * var(--site-gutter)), var(--reading-max-width));
 			margin: 1.25rem auto;
 			border-top: 1px solid var(--page-border);
 			border-bottom: 1px solid var(--page-border);
 			padding: 0.15rem 0;
 		}
+		.toc-toggle {
+			justify-content: space-between;
+		}
 		ul {
-			margin: 0 0 0.6rem;
-			max-height: none;
+			margin-bottom: 0.6rem;
+		}
+		a {
+			padding-block: 0.6rem;
 		}
 	}
 </style>
