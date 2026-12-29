@@ -86,3 +86,9 @@ test('pasted paths and punctuation-delimited title words are usable during looku
 	const event = { ...talk, title: 'Creating Create-React-App' };
 	assert.equal(matchTitles([event], parseQuery('react app type:talk'))[0].url, event.url);
 });
+
+test('quick search gives the original article priority over a namesake interview', () => {
+	const episode = { ...writing, type: 'podcast', url: 'https://example.org/show' };
+	const search = parseQuery(writing.title);
+	assert.equal(matchTitles([episode, writing], search)[0].url, writing.url);
+});

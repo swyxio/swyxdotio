@@ -11,7 +11,8 @@
 		queryParams,
 		setFilter
 	} from '$lib/search-filters';
-	import { beforeNavigate } from '$app/navigation';
+	import { measureSearch } from '$lib/search-timing';
+	import { afterNavigate, beforeNavigate } from '$app/navigation';
 	import SearchAssistant from '../../components/SearchAssistant.svelte';
 	export let data: import('./$types').PageData;
 	let input: HTMLInputElement;
@@ -50,8 +51,21 @@
 		])
 	};
 	let currentData = data;
+	let navigationStart = 0;
+	afterNavigate(() => {
+		if (!data.q && !activeFilters) return;
+		const measurement = measureSearch(data, 'results', navigationStart);
+		if (data.results.length) measurement.visible();
+		measurement.finish(
+			data.unavailable ? 'error' : data.total ? 'ok' : 'empty',
+			data.total,
+			data.timing?.cache,
+			data.mode
+		);
+	});
 	let navigationDraft: string | null = null;
 	beforeNavigate(() => {
+		navigationStart = performance.now();
 		navigationDraft = query;
 	});
 	$: if (data !== currentData) {

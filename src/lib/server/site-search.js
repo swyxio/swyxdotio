@@ -323,8 +323,11 @@ export function searchCatalog(
 	);
 	/** @param {SearchResult} r */
 	const rank = (r) => {
-		if (exactDestination(r, needle)) return 0;
-		return normalizeSearch(r.title).startsWith(needle) ? 1 : 2;
+		if (exactDestination(r, needle)) return r.url.startsWith('/') ? -1 : 0;
+		if (normalizeSearch(r.title).startsWith(needle)) return 1;
+		// A body-only phrase beats isolated words scattered through a document.
+		if (needle.includes(' ') && ranked.get(r.id)?.passage.searchable.includes(needle)) return 2;
+		return 3;
 	};
 	if (needle)
 		matches.sort(

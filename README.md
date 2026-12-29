@@ -473,6 +473,21 @@ After deployment:
   model or Worker calls. Notebook search CI caches the snapshot per revision. To rerun the
   same input locally, keep that file and run only the evaluation command. Run the snapshot
   command again to test newer content.
+- `npm run search:monitor` times two production passes over ten representative searches
+  and one uncached control. These are public examples, not a historical popularity chart.
+  It checks status, top articles (including Writing → shorter), a body-only match, result
+  types, a 900 ms repeat p95 and a 3 s single-request ceiling. Errors exit nonzero.
+- `npm run search:dialog` uses Playwright Chromium to measure input to first visible link
+  and to the completed list. It checks the first target and budgets 1 s and 1.5 s at p95.
+  Override the Chromium executable with `CHROMIUM_PATH` when needed.
+  Both commands print JSON. Set `SEARCH_ROUNDS` to repeat, or `SEARCH_BASE` for a local worker.
+  Add `-- --posthog` to send production probes to the dedicated swyx.io PostHog project.
+  Keep probe runs separate from readers by filtering `site_search_performance` by `surface`.
+  The dialog measures from the last edit, including debounce. Full results measure from
+  navigation. Only fixed public expressions get a label. Other queries appear as `other`.
+  Timing submissions respect DNT and GPC and omit visitor IDs, input, URLs and referrers.
+  Only fixed public dialog queries share hybrid suggestions for one hour. Full pages always rerank. Publishing
+  changes the content generation, and a new deployment changes the Worker version.
 - `npm run search:bench` compares parsing public Markdown, restoring prebuilt passages, and
   filtering out all writing in five fresh Node processes per variant. It checks the answer
   sources match and reports medians. KV is simulated in memory, so timings exclude network I/O.

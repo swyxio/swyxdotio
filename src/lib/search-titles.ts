@@ -43,7 +43,14 @@ export function matchTitles(titles: SearchTitle[], query: ParsedQuery): SearchRe
 		}
 		if (mismatches(result, query.filters).length) continue;
 		if (query.excludedFilters.some(({ key, value }) => matchesFilter(result, key, value))) continue;
-		const rank = exact ? 0 : title.startsWith(q) ? 1 : title.includes(q) ? 2 : 3;
+		// Prefer the original article to an identically named interview.
+		const rank = exact
+			? Number(!result.url.startsWith('/'))
+			: title.startsWith(q)
+				? 2
+				: title.includes(q)
+					? 3
+					: 4;
 		ranked.push({ result, rank });
 	}
 	return ranked

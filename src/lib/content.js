@@ -262,12 +262,13 @@ export async function refreshContentManifest(
 /**
  * @param {typeof globalThis.fetch | undefined} providedFetch
  * @param {import('./content-manifest').ContentManifestStore | undefined} contentManifest
- * @param {{ context?: { waitUntil(promise: Promise<unknown>): void } }} [options]
+ * @param {{ context?: { waitUntil(promise: Promise<unknown>): void }, onManifest?: (key:string) => void }} [options]
  * @returns {Promise<import('./types').ContentItem[]>}
  */
-export async function listContent(providedFetch, contentManifest, { context } = {}) {
+export async function listContent(providedFetch, contentManifest, { context, onManifest } = {}) {
 	const persistedManifest = await readContentManifest(contentManifest);
 	if (persistedManifest) {
+		onManifest?.(persistedManifest.generatedAt.toISOString());
 		allBlogposts = persistedManifest.blogposts;
 		if (context?.waitUntil && isContentManifestStale(persistedManifest)) {
 			if (!backgroundRefresh) {

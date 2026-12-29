@@ -2,7 +2,7 @@ import { error } from '@sveltejs/kit';
 import { parseSearchParams } from '$lib/server/site-search.js';
 import { loadSiteSearch } from '$lib/server/search-loader.js';
 /** @type {import('./$types').PageServerLoad} */
-export async function load({ url, fetch, platform, setHeaders }) {
+export async function load({ url, fetch, platform, locals, setHeaders }) {
 	setHeaders({ 'Cache-Control': 'no-store' });
 	let params;
 	try {
@@ -11,7 +11,10 @@ export async function load({ url, fetch, platform, setHeaders }) {
 		error(400, 'Invalid search query or filters');
 	}
 	try {
-		return { ...(await loadSiteSearch(fetch, platform, params)), unavailable: false };
+		return {
+			...(await loadSiteSearch(fetch, platform, params, locals.searchGeneration)),
+			unavailable: false
+		};
 	} catch {
 		return {
 			...params,

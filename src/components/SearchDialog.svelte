@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { SvelteMap } from 'svelte/reactivity';
+	import { measureSearch } from '$lib/search-timing';
 	import { onMount, tick } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { SEARCH_TYPES, COMMON_DESTINATIONS, commonMatches } from '$lib/site-search.js';
@@ -24,6 +26,9 @@
 	let timer: ReturnType<typeof setTimeout>;
 	let request: AbortController | undefined;
 	let revision = 0;
+	let measurement: ReturnType<typeof measureSearch> | undefined;
+	// Per-open only. Backspacing and toggling a filter can restore a completed list synchronously.
+	const recent = new SvelteMap<string, { results: SearchResult[]; total: number; at: number }>();
 	$: parsed = parseQuery(query, vocabulary);
 	$: type = parsed.filters.type;
 	$: url = '/search?' + parsed.params;
@@ -31,6 +36,7 @@
 	$: update(parsed, composing, searchable);
 	$: common = parsed.tokens.length ? [] : commonMatches(parsed.q, type);
 	$: quick = composing || (!loading && !failed) ? [] : matchTitles(titles, parsed);
+	$: if (quick.length && loading) measurement?.visible();
 	$: fallback = failed && !quick.length;
 	$: suggestions = fallback
 		? COMMON_DESTINATIONS
@@ -47,6 +53,7 @@
 	function update(search: ParsedQuery, isComposing: boolean, shouldSearch: boolean) {
 		clearTimeout(timer);
 		request?.abort();
+		measurement = undefined;
 		revision++;
 		results = [];
 		total = 0;
@@ -57,6 +64,16 @@
 		if (!loading || isComposing) return;
 		const version = revision;
 		const params = search.params + '&limit=8';
+		const metric = (measurement = measureSearch({ q: search.q, ...search.filters }));
+		const saved = recent.get(params);
+		if (saved && performance.now() - saved.at < 15000) {
+			results = saved.results;
+			total = saved.total;
+			loading = false;
+			metric.visible();
+			metric.finish(total ? 'ok' : 'empty', total, 'memory');
+			return;
+		}
 		timer = setTimeout(async () => {
 			request = new AbortController();
 			try {
@@ -73,17 +90,22 @@
 					results.unshift({ ...match, url: first.url });
 				}
 				total = data.total;
+				if (recent.size >= 8) recent.delete(recent.keys().next().value!);
+				recent.set(params, { results, total, at: performance.now() });
+				if (results.length) metric.visible();
+				metric.finish(total ? 'ok' : 'empty', total, data.timing?.cache, data.mode);
 			} catch (error) {
 				if (
 					version === revision &&
 					!(error instanceof DOMException && error.name === 'AbortError')
 				) {
 					failed = true;
+					metric.finish('error', quick.length);
 				}
 			} finally {
 				if (version === revision) loading = false;
 			}
-		}, 150);
+		}, 80);
 	}
 	function chooseType(next: string) {
 		query = setFilter(parsed, 'type', next) + (next === 'all' ? '' : ' ');
@@ -145,6 +167,7 @@
 		input.focus();
 		return () => {
 			clearTimeout(timer);
+			measurement?.finish('early', quick.length);
 			revision++;
 			request?.abort();
 		};

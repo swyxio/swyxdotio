@@ -343,3 +343,26 @@ test('exact article URLs outrank title prefixes and stay at the start of the art
 		assert.equal(first.section, undefined);
 	}
 });
+
+test('a contiguous body phrase outranks scattered words when semantic ranking is offline', () => {
+	const posts = [
+		{
+			title: 'Newer note',
+			slug: 'newer',
+			date: '2026-01-02',
+			content: 'Age and other empires. Age and other empires.'
+		},
+		{
+			title: 'Games',
+			slug: 'games',
+			date: '2026-01-01',
+			content: 'My favorite game is Age of Empires.'
+		}
+	];
+	const index = createSearchIndex(projectSearchCatalog(posts), posts);
+	const result = searchCatalog(
+		index,
+		parseSearchParams(new URLSearchParams({ q: 'age of empires' }))
+	);
+	assert.equal(result.results[0].url, '/games');
+});
