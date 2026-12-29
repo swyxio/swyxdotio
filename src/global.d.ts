@@ -95,7 +95,9 @@ declare namespace App {
 	interface Error {
 		code?: 'account_changed';
 	}
-	// interface Locals {}
+	interface Locals {
+		searchGeneration?: string;
+	}
 	// interface PageData {}
 	interface Platform {
 		env?: {
@@ -128,7 +130,7 @@ declare namespace App {
 				timestamp: string;
 			};
 			CONTENT_MANIFEST?: {
-				get(key: string): Promise<string | null>;
+				get(key: string, options?: { cacheTtl?: number }): Promise<string | null>;
 				put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>;
 			};
 			READ_COUNTERS?: D1Database;
@@ -136,6 +138,7 @@ declare namespace App {
 			READ_IP_RATE_LIMITER?: RateLimit;
 			READ_SESSION_RATE_LIMITER?: RateLimit;
 			READ_FUNNEL_RATE_LIMITER?: RateLimit;
+			SEARCH_METRICS_RATE_LIMITER?: RateLimit;
 			SEARCH_ASK_RATE_LIMITER?: RateLimit;
 			PRESENCE_ROOMS?: DurableObjectNamespace;
 			PRESENCE_CONNECTION_RATE_LIMITER?: RateLimit;

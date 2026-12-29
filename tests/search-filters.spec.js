@@ -516,3 +516,56 @@ test('title matches remain usable on full search failure and clear on an incompa
 	await page.getByRole('button', { name: 'Talks', exact: true }).click();
 	await expect(page.locator('.search-result[href="/shorter"]')).toHaveCount(0);
 });
+
+test('dialog reports only completed anonymous queries and reuses a recent list', async ({
+	page
+}) => {
+	/** @type {{first:number,duration:number,name:string,cache:string}[]} */
+	const events = [];
+	let searches = 0;
+	await page.route('**/api/search/timing', async (route) => {
+		events.push(route.request().postDataJSON());
+		await route.fulfill({ status: 204 });
+	});
+	await page.route('**/api/search?*', async (route) => {
+		searches++;
+		await route.fulfill({
+			json: {
+				total: 1,
+				results: [
+					{
+						id: 'article:/shorter',
+						type: 'article',
+						title: 'Shorter',
+						url: '/shorter',
+						year: '2026',
+						snippet: 'In games'
+					}
+				],
+				timing: { cache: 'hit' },
+				mode: 'hybrid'
+			}
+		});
+	});
+	await page.keyboard.press('Control+k');
+	const input = page.locator('#site-search');
+	await input.fill('shorter type:article ');
+	await expect.poll(() => events.length).toBe(1);
+	expect(events[0]).toMatchObject({
+		name: 'shorter type:article',
+		surface: 'dialog',
+		cache: 'hit',
+		count: 1,
+		mode: 'hybrid',
+		status: 'ok'
+	});
+	expect(events[0].first).toBeLessThanOrEqual(events[0].duration);
+	await input.fill('my_private_text@example.com');
+	await expect.poll(() => events.length).toBe(2);
+	expect(events[1].name).toBe('other');
+	expect(JSON.stringify(events)).not.toContain('my_private_text');
+	await input.fill('shorter type:article ');
+	await expect.poll(() => events.length).toBe(3);
+	expect(events[2].cache).toBe('memory');
+	expect(searches).toBe(2);
+});

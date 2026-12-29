@@ -85,8 +85,9 @@ export async function handle({ event, resolve }) {
 	}
 	if (cacheable) {
 		const version = event.platform?.env?.CF_VERSION_METADATA?.id ?? 'local';
-		const generation =
-			(await readContentCacheGeneration(event.platform?.env?.CONTENT_MANIFEST)) ?? 'initial';
+		const published = await readContentCacheGeneration(event.platform?.env?.CONTENT_MANIFEST);
+		const generation = published ?? 'initial';
+		if (published && event.locals) event.locals.searchGeneration = published;
 		cacheUrl.searchParams.set('__swyxCache', `${version}:${generation}`);
 	}
 	const cacheRequest = new Request(cacheUrl.toString(), event.request);

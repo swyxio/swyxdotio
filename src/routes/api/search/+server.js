@@ -2,7 +2,7 @@ import { json } from '@sveltejs/kit';
 import { parseSearchParams } from '$lib/server/site-search.js';
 import { loadSiteSearch } from '$lib/server/search-loader.js';
 /** @type {import('./$types').RequestHandler} */
-export async function GET({ url, fetch, platform }) {
+export async function GET({ url, fetch, platform, locals }) {
 	let params;
 	try {
 		params = parseSearchParams(url.searchParams);
@@ -10,7 +10,7 @@ export async function GET({ url, fetch, platform }) {
 		return json({ error: 'Invalid search query or filters' }, { status: 400 });
 	}
 	try {
-		const result = await loadSiteSearch(fetch, platform, params);
+		const result = await loadSiteSearch(fetch, platform, params, locals.searchGeneration);
 		const { years, tags, counts, ...suggestions } = result;
 		if (url.searchParams.get('facets') === '1') {
 			return json(
@@ -22,6 +22,7 @@ export async function GET({ url, fetch, platform }) {
 		return json(suggestions, {
 			headers: {
 				'Cache-Control': 'no-store',
+				'X-Search-Cache': result.timing.cache,
 				'Server-Timing': `catalog;dur=${result.timing.loadMs}, search;dur=${result.timing.searchMs}`
 			}
 		});

@@ -68,6 +68,14 @@ namespace_id = "41002"
   period = 60
 
 [[ratelimits]]
+name = "SEARCH_METRICS_RATE_LIMITER"
+namespace_id = "41008"
+
+  [ratelimits.simple]
+  limit = 30
+  period = 60
+
+[[ratelimits]]
 name = "READ_FUNNEL_RATE_LIMITER"
 namespace_id = "41003"
 

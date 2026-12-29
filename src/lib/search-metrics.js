@@ -1,0 +1,75 @@
+import { publicSearchName } from './search-cases.js';
+
+// Public project token for swyx.io. Ingestion only. Never use a personal API key here.
+const project = 'phc_oQd8AccrjAn2VTSbiaCnBhwWQMBX8jPxi57nF4Kv6Zth';
+/** @param {number} ms */
+const boundedMs = (ms) => Math.min(60000, Math.max(0, Math.round(ms)));
+/** @param {{q:string,type?:string}} query
+ * @param {{surface:'dialog'|'results'|'probe',status:'ok'|'empty'|'error'|'early'|'wrong_result',duration:number,first?:number,count:number,cache?:string,mode?:string}} metric */
+export function searchEvent(query, metric) {
+	return {
+		event: 'site_search_performance',
+		uuid: crypto.randomUUID(),
+		properties: {
+			distinct_id: 'swyx.io-search-' + metric.surface,
+			$process_person_profile: false,
+			$geoip_disable: true,
+			site: 'swyx.io',
+			query_group: publicSearchName(query),
+			surface: metric.surface,
+			status: metric.status,
+			duration_ms: boundedMs(metric.duration),
+			...(metric.first !== undefined ? { first_result_ms: boundedMs(metric.first) } : {}),
+			result_count: Math.max(0, Math.min(10000, Math.trunc(metric.count))),
+			cache: ['hit', 'miss', 'bypass', 'memory'].includes(metric.cache ?? '')
+				? metric.cache
+				: 'none',
+			mode: ['hybrid', 'bm25'].includes(metric.mode ?? '') ? metric.mode : 'none'
+		}
+	};
+}
+
+/** @param {ReturnType<typeof searchEvent>[]} events */
+export async function captureSearchBatch(events) {
+	const response = await fetch('https://us.i.posthog.com/batch/', {
+		method: 'POST',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify({ api_key: project, batch: events }),
+		signal: AbortSignal.timeout(5000)
+	});
+	if (!response.ok) throw new Error('Search metrics unavailable (' + response.status + ')');
+}
+
+// Rebuild the payload at the trust boundary. No arbitrary properties, IDs or event names.
+/** @param {unknown} raw */
+export function normalizeTiming(raw) {
+	if (!raw || typeof raw !== 'object') return;
+	const v = /** @type {Record<string,unknown>} */ (raw);
+	const { duration, first, count, status, surface, name, cache, mode } = v;
+	if (
+		typeof name !== 'string' ||
+		(name !== 'other' && publicSearchName({ q: name }) !== name) ||
+		(surface !== 'dialog' && surface !== 'results') ||
+		(status !== 'ok' && status !== 'empty' && status !== 'error' && status !== 'early') ||
+		typeof duration !== 'number' ||
+		!Number.isFinite(duration) ||
+		duration < 0 ||
+		typeof count !== 'number' ||
+		!Number.isInteger(count) ||
+		count < 0 ||
+		(first !== undefined && (typeof first !== 'number' || !Number.isFinite(first) || first < 0))
+	)
+		return;
+	return searchEvent(
+		{ q: name },
+		{
+			duration,
+			first,
+			count,
+			surface,
+			status,
+			cache: typeof cache === 'string' ? cache : undefined,
+			mode: typeof mode === 'string' ? mode : undefined
+		}
+	);
+}
