@@ -43,7 +43,13 @@ export function measureSearch(
 			count: number,
 			cache?: string,
 			mode?: string,
-			timing?: { loadMs?: number; searchMs?: number; indexMs?: number; indexState?: string }
+			timing?: {
+				loadMs?: number;
+				searchMs?: number;
+				indexMs?: number;
+				indexState?: string;
+				source?: string;
+			}
 		) {
 			if (sent || (status === 'early' && first === undefined)) return;
 			sent = true;
@@ -60,7 +66,8 @@ export function measureSearch(
 				catalog_ms: timing?.loadMs,
 				search_ms: timing?.searchMs,
 				index_ms: timing?.indexMs,
-				index_state: timing?.indexState
+				index_state: timing?.indexState,
+				catalog_source: timing?.source
 			};
 			// Keep analytics off the render and navigation paths, including Enter on a title match.
 			send({ name, surface, status, duration, first, count, cache, mode, phases });

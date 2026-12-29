@@ -7,7 +7,7 @@ import {
 	parseSearchParams
 } from '../src/lib/server/site-search.js';
 import { lexicalHits } from '../src/lib/server/search-matching.ts';
-import { writeLexical } from '../src/lib/server/search-snapshot.js';
+import { writeArtifact } from '../src/lib/server/search-snapshot.js';
 const original = {
 	title: 'Example',
 	slug: 'example',
@@ -113,7 +113,7 @@ test('full postings survive publication with identical BM25 scores, ordering and
 	const store = memoryStore();
 	const fresh = build();
 	const saved = await fresh.publish(store);
-	assert.match(saved.key, /^search-lexical:v1:[a-f0-9]{64}$/);
+	assert.match(saved.key, /^search-lexical:v2:[a-f0-9]{64}$/);
 	assert.doesNotMatch([...store.values.values()].join(''), /PRIVATE SENTINEL|hidden/);
 	const next = build();
 	store.reads.length = 0;
@@ -160,7 +160,7 @@ test('publication binds postings to all ordered visible metadata and bodies, wit
 		assert.deepEqual(search(updated), search(index(article)));
 		assert.equal(updated.restored, false);
 	}
-	await writeLexical(store, key, '{}');
+	await writeArtifact(store, key, '{}');
 	for (const read of [
 		async () => store.values.get(key),
 		async () => null,
@@ -192,4 +192,30 @@ test('a passage-only lookup can upgrade lazily without rereading the passage sna
 	assert.equal(store.reads.length, 2);
 	assert.equal(search(next).results[0].title, original.title);
 	assert.equal(next.restored, true);
+});
+
+test('direct prefix lookup preserves tied scores before and after an unrelated fuzzy search', async () => {
+	const items = [
+		'zero',
+		'zebra',
+		'zone',
+		'zip',
+		'zap',
+		'zoo',
+		'zebras',
+		'zest',
+		'zèbre',
+		'zodiac'
+	].map((title, i) => ({ title, slug: 'item' + i, content: title + ' example' }));
+	const build = () => createSearchIndex(projectSearchCatalog(items), items);
+	const reference = build(),
+		direct = build(),
+		store = memoryStore();
+	await reference.publish(store);
+	await direct.prepare(store, undefined, true);
+	const scores = (catalog, q) => lexicalHits(catalog, q).map(({ id, score }) => [id, score]);
+	for (const q of ['z', 'ze', 'zo', 'example', 'zebar', 'z', 'zebr', 'zip', 'zoo', 'zè']) {
+		assert.deepEqual(scores(direct, q), scores(reference, q), q);
+	}
+	assert.equal(direct.restored, true);
 });

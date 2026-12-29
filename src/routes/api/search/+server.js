@@ -24,6 +24,7 @@ export async function GET({ url, fetch, platform, locals }) {
 				'Cache-Control': 'no-store',
 				'X-Search-Cache': result.timing.cache,
 				'X-Search-Index': result.timing.indexState,
+				'X-Search-Source': result.timing.source,
 				'Server-Timing': `catalog;dur=${result.timing.loadMs}, search;dur=${result.timing.searchMs}, index;dur=${result.timing.indexMs}`
 			}
 		});

@@ -185,7 +185,7 @@ async function fetchGithubIssuesPage(providedFetch, url, headers) {
  * @param {typeof globalThis.fetch | undefined} providedFetch
  * @returns {Promise<import('./types').ContentItem[]>}
  */
-async function fetchContentFromGithub(providedFetch) {
+export async function fetchContentFromGithub(providedFetch) {
 	// use a diff var so as to not have race conditions while fetching
 	// TODO: make sure to handle this better when doing etags or cache restore
 
@@ -248,13 +248,22 @@ export async function refreshContentManifest(
 	const refreshedBlogposts = await fetchContentFromGithub(providedFetch);
 	allBlogposts = refreshedBlogposts;
 	try {
-		const persisted = await writeContentManifest(contentManifest, refreshedBlogposts);
+		let generation = '';
+		const persisted = await writeContentManifest(
+			contentManifest,
+			refreshedBlogposts,
+			(published) => {
+				generation = published;
+			}
+		);
 		if (persisted && contentManifest && context) {
 			// Both webhook attempts and the daily refresh use this exact publication.
 			// A failed optimization cannot delay publication or roll it back.
 			context.waitUntil(
 				import('./server/search-publish.js')
-					.then(({ publishSearchIndex }) => publishSearchIndex(refreshedBlogposts, contentManifest))
+					.then(({ publishSearchIndex }) =>
+						publishSearchIndex(refreshedBlogposts, contentManifest, generation)
+					)
 					.catch((err) =>
 						console.warn('Search prebuild unavailable', { errorName: errorName(err) })
 					)
