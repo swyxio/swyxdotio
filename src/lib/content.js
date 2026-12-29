@@ -185,7 +185,7 @@ async function fetchGithubIssuesPage(providedFetch, url, headers) {
  * @param {typeof globalThis.fetch | undefined} providedFetch
  * @returns {Promise<import('./types').ContentItem[]>}
  */
-async function fetchContentFromGithub(providedFetch) {
+export async function fetchContentFromGithub(providedFetch) {
 	// use a diff var so as to not have race conditions while fetching
 	// TODO: make sure to handle this better when doing etags or cache restore
 

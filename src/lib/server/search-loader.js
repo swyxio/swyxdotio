@@ -10,7 +10,8 @@ import {
 	scheduleEmbeddingWarmup
 } from './search-embeddings.js';
 import redirectSource from '../../../_redirects?raw';
-import { listAllContent } from '../list-all-content.js';
+import { listAllContent, withSpeaking } from '../list-all-content.js';
+import { fetchContentFromGithub } from '../content.js';
 import {
 	cachedSearchIndex,
 	publishedSearchIndex,
@@ -35,19 +36,22 @@ export async function loadSearchCatalog(
 	allowProjection = true
 ) {
 	const store = platform?.env?.CONTENT_MANIFEST;
-	// Ask can quote body text. Either KV key may propagate first. Refuse to
-	// quote anything until the independently read publication and marker agree.
-	// Keep the ordinary dialog catalog warm while checking the actual content.
+	// Ask can quote body text. Either key may replicate first, and concurrent
+	// publishers can leave different generations behind. Resolve disagreements
+	// at the source without writing to KV or using an old in-memory copy.
 	if ('filters' in query) {
 		let observed = '';
-		const [items, marker] = await Promise.all([
+		const [published, marker] = await Promise.all([
 			listAllContent(fetch, platform, (key) => {
 				observed = key;
 			}),
 			readContentCacheGeneration(store)
 		]);
-		if (store && (!marker || observed !== marker))
-			throw new Error('Search publication is not synchronized');
+		if (store && (!marker || !observed)) throw new Error('Search publication is not synchronized');
+		const items =
+			store && observed !== marker
+				? await withSpeaking(await fetchContentFromGithub(fetch))
+				: published;
 		const catalog = cachedSearchIndex(projectSearchCatalog(items, redirects), items);
 		if (hasEligibleWriting(catalog, query) && store && platform?.context)
 			await catalog.prepare(store, platform.context, !!query.text);
