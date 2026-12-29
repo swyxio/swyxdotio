@@ -1,11 +1,120 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parseSearchParams } from '../src/lib/server/site-search.js';
+import { create, insert, search } from '@orama/orama';
+import {
+	createSearchIndex,
+	projectSearchCatalog,
+	parseSearchParams
+} from '../src/lib/server/site-search.js';
 import { resultKey, cachedSearch } from '../src/lib/server/search-cache.js';
 import { publicSearchName, searchCases, caseName } from '../src/lib/search-cases.js';
 import { searchEvent, normalizeTiming } from '../src/lib/search-metrics.js';
-import { percentiles, regressions, checkResults } from '../scripts/search-monitor.mjs';
+import {
+	percentiles,
+	regressions,
+	checkResults,
+	probes,
+	probeOrder,
+	probeTimings
+} from '../scripts/search-monitor.mjs';
 const parse = (query) => parseSearchParams(new URLSearchParams(query));
+
+test('the lazy passage index preserves stock Orama hit order and BM25 scores', () => {
+	const items = [
+		{
+			title: 'Learning in public',
+			slug: 'learning',
+			tags: ['Teaching'],
+			content:
+				'## Practice\n\nLearning learning, practice in public.\n\n## Posts\n\nWriting publicly works.'
+		},
+		{
+			title: 'Learning in private',
+			slug: 'private-learning',
+			content: 'Practice, practice, practice. GPT-6.3.'
+		},
+		{ title: 'Café 中文', slug: 'unicode', content: 'Publicly teaching GPT-6.2. GPT-6.2.' }
+	];
+	const catalog = createSearchIndex(projectSearchCatalog(items), items);
+	assert.equal(catalog.engineReady, false);
+	const engine = catalog.engine;
+	assert.equal(catalog.engineReady, true);
+	assert.equal(catalog.engine, engine);
+	const reference = create({
+		schema: engine.schema,
+		sort: { enabled: false },
+		components: { tokenizer: { language: 'english', tokenize: engine.tokenizer.tokenize } }
+	});
+	for (const { id, record, heading, text } of catalog.passages) {
+		insert(reference, {
+			id,
+			title: record.title,
+			heading,
+			body: text,
+			topics: record.tags.join(' '),
+			path: record.url
+		});
+	}
+	for (const [term, tolerance] of [
+		['learn', 0],
+		['learning public', 0],
+		['teaching', 0],
+		['learing', 2],
+		['6.3', 0],
+		['practice', 0],
+		['中文', 0],
+		['café', 0],
+		['nothinghere', 0]
+	]) {
+		const query = { term, tolerance, limit: 100 };
+		const hits = (db) => search(db, query).hits.map(({ id, score }) => [id, score]);
+		const expected = hits(reference);
+		if (term !== 'nothinghere') assert.ok(expected.length, term);
+		assert.deepEqual(hits(engine), expected, term);
+	}
+});
+
+test('constructor counts as a word even when it names an inherited property', () => {
+	const items = [
+		{ title: 'Classes', slug: 'classes', content: 'Constructor initializer.' },
+		{ title: 'Objects', slug: 'objects', content: 'The constructor initializer creates an object.' }
+	];
+	const engine = createSearchIndex(projectSearchCatalog(items), items).engine;
+	const scores = (term) =>
+		search(engine, { term, properties: ['body'] }).hits.map(({ id, score }) => [id, score]);
+	assert.equal(scores('constructor').length, 2);
+	assert.deepEqual(scores('constructor'), scores('initializer'));
+});
+
+test('the first probe rotates through the set with stable order inside a run', () => {
+	const original = probes.slice();
+	const leads = probes.map((_, slot) => {
+		const order = probeOrder(probes, slot);
+		assert.deepEqual(new Set(order), new Set(original));
+		assert.deepEqual(probeOrder(probes, slot + probes.length), order);
+		return order[0];
+	});
+	assert.deepEqual(leads, original);
+	assert.deepEqual(probes, original);
+});
+test('synthetic metrics accept only server phase times and known index states', () => {
+	const headers = new Headers({
+		'X-Search-Index': 'built',
+		'Server-Timing': 'catalog;dur=151.2, search;dur=23, ignored;dur=900'
+	});
+	assert.deepEqual(probeTimings(headers), {
+		index_state: 'built',
+		catalog_ms: 151.2,
+		search_ms: 23
+	});
+	headers.set('x-search-index', 'arbitrary');
+	headers.set(
+		'server-timing',
+		'othercatalog;dur=7, search;dur=-1, catalog;dur=1000000, search;dur=2;desc=private'
+	);
+	assert.deepEqual(probeTimings(headers), {});
+	assert.deepEqual(probeTimings(new Headers()), {});
+});
 
 test('only public canonical requests share results, partitioned by code and publication', () => {
 	const args = parse('q=shorter&type=article&limit=8');

@@ -148,6 +148,7 @@ test('compressed vector snapshots preserve vectors, reject invalid models, and a
 		VECTOR_SNAPSHOT_KEY,
 		embeddingKey,
 		embeddingText,
+		preloadSearchVectors,
 		semanticMatches: isolatedSemanticMatches
 	} = await import('../src/lib/server/search-embeddings.js?cache-isolation');
 	const items = [
@@ -165,6 +166,7 @@ test('compressed vector snapshots preserve vectors, reject invalid models, and a
 	assert.deepEqual(decodeVectorSnapshot(encoded), entries);
 	assert(encoded.length < JSON.stringify([...entries]).length);
 	assert.throws(() => decodeVectorSnapshot('broken'));
+	const reads = [];
 	let scans = 0,
 		calls = 0;
 	const env = {
@@ -176,6 +178,7 @@ test('compressed vector snapshots preserve vectors, reject invalid models, and a
 		},
 		CONTENT_MANIFEST: {
 			async get(key) {
+				reads.push(key);
 				return key === VECTOR_SNAPSHOT_KEY ? encoded : JSON.stringify(vector);
 			}
 		},
@@ -186,7 +189,13 @@ test('compressed vector snapshots preserve vectors, reject invalid models, and a
 			}
 		}
 	};
+	preloadSearchVectors(undefined);
+	preloadSearchVectors({ env: { ...env, AI: undefined } });
+	assert.deepEqual(reads, []);
+	preloadSearchVectors({ env });
+	assert.deepEqual(reads, [VECTOR_SNAPSHOT_KEY], 'only the public snapshot may start early');
 	const matched = await isolatedSemanticMatches(catalog, { env }, 'presentation topics');
+	assert.equal(reads.length, 2, 'one shared snapshot read and one query lookup');
 	assert.equal(matched[0].id, passage.id);
 	assert.equal(scans, 0);
 	assert.equal(calls, 0);

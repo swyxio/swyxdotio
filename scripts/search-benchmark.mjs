@@ -51,7 +51,7 @@ if (!mode) {
 		console.log(
 			variant,
 			'median of 5 (ms)',
-			Object.fromEntries(['cold', 'cpu', 'warm'].map((key) => [key, median(key)]))
+			Object.fromEntries(['cold', 'buildIndex', 'cpu', 'warm'].map((key) => [key, median(key)]))
 		);
 	}
 	console.log(
@@ -77,6 +77,9 @@ if (!mode) {
 				throw Error('Snapshot missed');
 			}
 		});
+	const buildStart = performance.now();
+	if (mode !== 'empty') void index.engine;
+	const buildIndex = performance.now() - buildStart;
 	const find = () => retrieveAssistantSources(index, query);
 	const result = JSON.stringify(await find());
 	const cpu = process.cpuUsage(before),
@@ -87,6 +90,7 @@ if (!mode) {
 		JSON.stringify({
 			mode,
 			cold,
+			buildIndex,
 			cpu: (cpu.user + cpu.system) / 1000,
 			warm: (performance.now() - warmStart) / 10,
 			result
