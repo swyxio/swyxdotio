@@ -12,7 +12,7 @@ test('only public canonical requests share results, partitioned by code and publ
 	const key = resultKey(args, 'published', 'release');
 	assert.ok(key);
 	assert.equal(resultKey(parse('q=Shorter&type=article&limit=8'), 'published', 'release'), key);
-	assert.equal(resultKey({ ...args, limit: 20 }, 'published', 'release'), undefined);
+	assert.equal(resultKey({ ...args, limit: 20 }, 'published', 'release'), key);
 	assert.notEqual(resultKey(args, 'edited', 'release'), key);
 	assert.notEqual(resultKey(args, 'published', 'next'), key);
 	assert.equal(resultKey(args, undefined, 'release'), undefined);
@@ -23,7 +23,7 @@ test('only public canonical requests share results, partitioned by code and publ
 		'q=games&tag=secret',
 		'q=games&before=2025',
 		'q=games&source=swyx.io',
-		'q=games&page=2',
+		'q=games&page=2&limit=8',
 		'q=games&categories=note',
 		'q=games&limit=1',
 		'q=games&scope=content',
@@ -40,11 +40,12 @@ test('cached suggestions preserve the top eight, counts and filters for the dial
 	const context = { waitUntil: (p) => tasks.push(p) };
 	const args = parse('q=shorter&type=article&limit=8');
 	const key = resultKey(args, 'published', 'release');
-	const retrieve = async (params) => ({
+	const retrieve = async (params, complete) => ({
 		...params,
+		limit: complete ? 35 : params.limit,
 		mode: 'hybrid',
 		total: 35,
-		results: Array.from({ length: params.limit }, (_, i) => ({ id: i }))
+		results: Array.from({ length: 35 }, (_, i) => ({ id: i }))
 	});
 	await cachedSearch(store, key, context, args, retrieve, () => false);
 	assert.equal(tasks.length, 0, 'an older manifest cannot seed the new publication');
@@ -62,6 +63,50 @@ test('cached suggestions preserve the top eight, counts and filters for the dial
 	assert.deepEqual(next.result.results.slice(0, 8), first.result.results);
 	assert.equal(next.result.type, 'article');
 });
+test('All results and later pages use the same ordering as the dialog', async () => {
+	const values = new Map();
+	const kv = { get: async (k) => values.get(k), put: async (k, v) => values.set(k, v) };
+	const pending = [];
+	const ctx = { waitUntil: (p) => pending.push(p) };
+	const retrieve = async (query, complete) => {
+		assert.equal(complete, true);
+		assert.equal(query.page, 1);
+		return {
+			...query,
+			mode: 'hybrid',
+			total: 35,
+			limit: 41,
+			results: Array.from({ length: 35 }, (_, id) => ({ id })),
+			years: ['2026'],
+			sourceCounts: { 'swyx.io': 35 }
+		};
+	};
+	const lookup = async (q, live = () => assert.fail('unexpected rerank')) => {
+		const input = parse(q);
+		const key = resultKey(input, 'published', 'v1');
+		return (await cachedSearch(kv, key, ctx, input, live)).result;
+	};
+	const query = 'q=shorter&type=article';
+	const dialog = await lookup(query + '&limit=8', retrieve);
+	await Promise.all(pending);
+	const first = await lookup(query);
+	const next = await lookup(query + '&page=2');
+	assert.deepEqual(dialog.results, first.results.slice(0, 8));
+	assert.deepEqual([first.page, first.limit, first.results.length], [1, 20, 20]);
+	assert.deepEqual([next.page, next.limit, next.results.length], [2, 20, 15]);
+	assert.deepEqual(
+		[...first.results, ...next.results].map((x) => x.id),
+		Array.from({ length: 35 }, (_, i) => i)
+	);
+	assert.deepEqual(next.sourceCounts, { 'swyx.io': 35 });
+	assert.deepEqual((await lookup(query + '&page=3')).results, []);
+	// A partial list must never look like a complete ordering.
+	const key = resultKey(parse(query), 'published', 'v1');
+	values.set(key, JSON.stringify(first));
+	const restored = await lookup(query + '&page=2', retrieve);
+	assert.deepEqual(restored.results, next.results);
+});
+
 test('damaged entries, lexical fallback and failed writes leave the live path intact', async () => {
 	const args = parse('q=games&limit=8');
 	const key = resultKey(args, 'published', 'version');
@@ -73,8 +118,9 @@ test('damaged entries, lexical fallback and failed writes leave the live path in
 			throw Error('failed');
 		}
 	};
-	const retrieve = async (params) => ({
+	const retrieve = async (params, complete) => ({
 		...params,
+		limit: complete ? 35 : params.limit,
 		mode: 'bm25',
 		total: 1,
 		results: [{ url: '/games' }]
@@ -149,6 +195,7 @@ test('reused rankings preserve the original spelling in the search field', async
 	const kv = {
 		get: async () =>
 			JSON.stringify({
+				page: 1,
 				q: 'games',
 				total: 1,
 				limit: 8,

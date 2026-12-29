@@ -486,8 +486,9 @@ After deployment:
   The dialog measures from the last edit, including debounce. Full results measure from
   navigation. Only fixed public expressions get a label. Other queries appear as `other`.
   Timing submissions respect DNT and GPC and omit visitor IDs, input, URLs and referrers.
-  Only fixed public dialog queries share hybrid suggestions for one hour. Full pages always rerank. Publishing
-  changes the content generation, and a new deployment changes the Worker version.
+  For fixed public queries, the dialog and standard results pages share one complete hybrid
+  ranking for up to an hour. Each request receives only its own page. Publishing changes
+  the content generation, and a new deployment changes the Worker version.
 - `npm run search:bench` compares parsing public Markdown, restoring prebuilt passages, and
   filtering out all writing in five fresh Node processes per variant. It checks the answer
   sources match and reports medians. KV is simulated in memory, so timings exclude network I/O.
