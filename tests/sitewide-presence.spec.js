@@ -655,10 +655,16 @@ test('sitewide readers exclude self, link to other pages, and show same-page cur
 		await inlinePageLink.click();
 		await expect(page).toHaveURL(/\/learn-in-public$/);
 		await expect(chat).toHaveCount(0);
-		await expect.poll(() => readers.count(), { timeout: 10_000 }).toBe(2);
+		await expect(page.getByRole('button', { name: 'Live reader settings' })).toHaveText(
+			'1 reader',
+			{ timeout: 10000 }
+		);
+		await page.getByRole('button', { name: 'Live reader settings' }).click();
+		await page.getByRole('button', { name: 'Close chat', exact: true }).click();
+		expect(await page.evaluate(() => localStorage.getItem('swyx:chat:open:v1'))).toBe('open');
 		await other.mouse.move(200, 200);
-		await expect(page.locator('.remote-cursor')).toBeVisible({ timeout: 10_000 });
-		await expect(page.locator('.remote-cursor')).toContainText('Bob');
+		await expect(page.locator('.remote-cursor')).toHaveText([/Bob/], { timeout: 10_000 });
+		await expect(page.locator('.remote-cursor')).toBeVisible();
 		const otherChat = await openChat(other);
 		await otherChat.getByLabel('Nickname (unverified)').fill('Bea');
 		await otherChat.getByLabel('Nickname (unverified)').blur();
@@ -697,6 +703,7 @@ test('Escape dismisses the share menu before the chat window', async ({ page, co
 	const chat = await openChat(page);
 	await chat.getByRole('button', { name: '0 other readers online' }).click({ timeout: 10_000 });
 	const share = chat.getByRole('button', { name: 'Share this page ✨' });
+	await share.scrollIntoViewIfNeeded();
 	await share.click();
 	const menu = page.getByRole('menu', { name: 'Share this page' });
 	await expect(menu).toBeVisible();
@@ -971,7 +978,11 @@ test('mobile hide and show live readers synchronizes across open tabs', async ({
 	await expect(firstChat.getByRole('button', { name: 'Hide live readers' })).toBeVisible({
 		timeout: 10_000
 	});
-	await expect(secondChat.getByText('1 other reader online', { exact: true })).toBeVisible({
+	await expect(
+		secondChat
+			.getByRole('region', { name: 'Live readers' })
+			.getByText('1 other reader online', { exact: true })
+	).toBeVisible({
 		timeout: 10_000
 	});
 	await expect.poll(() => readers.count()).toBe(2);
@@ -1078,9 +1089,12 @@ test('desktop reading markers survive pointer moves with cursors off and names s
 		await page.getByLabel('Show reading positions').check();
 		await other.mouse.move(340, 500);
 		await expect.poll(() => readers.position('Bob')?.mode).toBe('d');
-		await expect(page.locator('.rail-marker')).toContainText('Bob');
+		await expect(page.locator('.rail-marker')).toHaveText([/Bob/]);
 		await expect(page.locator('.remote-cursor, .offscreen-marker')).toHaveCount(0);
 		await expect(panel.getByRole('link', { name: /Find Bob/ })).toHaveCount(1);
+		await page.getByLabel('Show other cursors').check();
+		await expect(page.locator('.remote-cursor')).toHaveText([/Bob/]);
+		await page.getByLabel('Show other cursors').uncheck();
 		await page.getByLabel('Show reading positions').uncheck();
 		await expect(page.locator('.rail-marker')).toHaveCount(0);
 		await expect(panel.getByRole('link', { name: /Find Bob/ })).toHaveCount(0);

@@ -13,8 +13,9 @@ export function mutedNickKey(nick) {
 	return nick
 		.normalize('NFKC')
 		.replace(/\p{Default_Ignorable_Code_Point}/gu, '')
-		.toUpperCase()
 		.toLowerCase()
+		.replaceAll('ß', 'ss')
+		.replaceAll('ς', 'σ')
 		.normalize('NFKC');
 }
 

@@ -531,7 +531,7 @@
 	async function closeChat(remember = true) {
 		collapsed = true;
 		showReaders = false;
-		if (remember) saveChatChoice();
+		if (remember && !openedFromSettings) saveChatChoice();
 		disconnect();
 		await tick();
 		(openedFromSettings ? settingsButton : launcher)?.focus({ preventScroll: true });
@@ -646,6 +646,7 @@
 			return;
 		}
 		showReaders = false;
+		openedFromSettings = false;
 		if (!socket) connect();
 		saveChatChoice();
 		if (document.visibilityState === 'visible') unread = 0;

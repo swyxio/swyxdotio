@@ -88,9 +88,14 @@
 	$: if (mounted && typeof nick === 'string' && typeof ownerToken === 'string') scheduleNick();
 	// Reading-only viewers see a rail marker at a desktop reader's shared
 	// passage even when their last update came from a mouse or a tap.
+	/** @param {import('$lib/presence-client').PresencePeer} peer
+	 * @param {import('$lib/presence-client').PresencePreferences} options */
+	function visibleMode(peer, options) {
+		if (options.positions) return true;
+		return options.cursors && peer.mode !== 'r';
+	}
 	$: peerList = [...peers.values()].filter(
-		(peer) =>
-			peer.id !== selfId && (preferences.positions || (preferences.cursors && peer.mode !== 'r'))
+		(peer) => peer.id !== selfId && visibleMode(peer, preferences)
 	);
 	// Membership changes on joins, leaves and mode changes. Pointer motion
 	// alone must not rebuild the sitewide roster or rerender chat.
@@ -148,12 +153,7 @@
 		const target = pendingReaderFollow();
 		if (!target || target.pageKey !== pageKey || hidden) return;
 		const peer = peers.get(target.id);
-		if (
-			!peer ||
-			peer.id === selfId ||
-			!(preferences.positions || (preferences.cursors && peer.mode !== 'r'))
-		)
-			return;
+		if (!peer || peer.id === selfId || !visibleMode(peer, preferences)) return;
 		clearReaderFollow();
 		const position = peerPosition(peer, viewportTick);
 		window.scrollTo({

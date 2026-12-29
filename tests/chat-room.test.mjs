@@ -422,6 +422,9 @@ test('reply references survive wakeup, while only verified owners can delete or 
 	const guest = { type: 'message', nick: 'Alice', text: 'hello' };
 	assert.equal((await send({ ...guest, text: 'this is whack. ___' })).type, 'error');
 	assert.equal((await send({ ...guest, text: 'my_long___identifier' })).type, 'ack');
+	const distinct = await send({ ...guest, nick: 'Ipek' });
+	assert.equal((await send({ type: 'mute', ownerToken: token, id: distinct.id })).type, 'ack');
+	assert.equal((await send({ ...guest, nick: 'ıpek' })).type, 'ack');
 	const original = await send(guest);
 	const reply = await send({ ...guest, nick: 'Bob', text: 'hey', replyTo: original.id });
 	assert.equal(reply.type, 'ack');
