@@ -315,3 +315,31 @@ test('facet-only browsing never touches passages or the text index, and keyword 
 	assert.equal(index.passages, index.passages);
 	assert.equal(index.byRecord.get(index.passages.at(-1).record).at(-1), index.passages.at(-1));
 });
+
+test('exact article URLs outrank title prefixes and stay at the start of the article', () => {
+	const items = [
+		{ title: 'Games for beginners', slug: 'games-for-beginners' },
+		{
+			title: 'High Value Games',
+			slug: 'games',
+			content: '## Properties\n\nGreat games teach you things.'
+		},
+		{
+			title: 'Take a hard game, and make it shorter',
+			slug: 'shorter',
+			content: '## One section\n\nMake it shorter.'
+		}
+	];
+	const catalog = createSearchIndex(projectSearchCatalog(items), items);
+	const hits = catalog.passages.filter((p) => p.anchor).map((p) => ({ id: p.id, score: 0.9 }));
+	for (const [q, url] of [
+		['games', '/games'],
+		['high value games', '/games'],
+		['shorter', '/shorter']
+	]) {
+		const params = parseSearchParams(new URLSearchParams({ q, type: 'article', limit: '8' }));
+		const first = searchCatalog(catalog, params, hits).results[0];
+		assert.equal(first.url, url, q);
+		assert.equal(first.section, undefined);
+	}
+});

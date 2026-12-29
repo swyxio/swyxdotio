@@ -29,6 +29,16 @@ export const COMMON_DESTINATIONS = Object.entries(PAGE_SOCIAL_CARDS).map(([key, 
 /** @param {string} text */
 export const normalizeSearch = (text) =>
 	text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
+// A remembered slug or complete title refers to the page, even when an interior passage scores higher.
+/** @param {Pick<SearchResult,'title'|'url'>} record @param {string} needle */
+export function exactDestination(record, needle) {
+	return (
+		!!needle &&
+		(normalizeSearch(record.title) === needle ||
+			record.url === '/' + needle.replace(/^\//, '').replaceAll(' ', '-'))
+	);
+}
+
 /** @param {string} query @param {string} [type] */
 export function commonMatches(query, type = 'all') {
 	const q = normalizeSearch(query);

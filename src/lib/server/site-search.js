@@ -2,7 +2,7 @@ import { readQuery } from '../search-filters.ts';
 import { lexicalHits, constraints, applyFilters } from './search-matching.ts';
 import { create, insert } from '@orama/orama';
 import { publicContentUrl } from '../sitemap.js';
-import { COMMON_DESTINATIONS, normalizeSearch } from '../site-search.js';
+import { COMMON_DESTINATIONS, exactDestination, normalizeSearch } from '../site-search.js';
 import { extractContentDescription } from '../content-description.js';
 import { compileBodies, loadBodies } from './search-snapshot.js';
 import { createIdeasSearchSnippet } from '../ideas-search-snippet.js';
@@ -323,8 +323,8 @@ export function searchCatalog(
 	);
 	/** @param {SearchResult} r */
 	const rank = (r) => {
-		const title = normalizeSearch(r.title);
-		return title === needle ? 0 : title.startsWith(needle) ? 1 : 2;
+		if (exactDestination(r, needle)) return 0;
+		return normalizeSearch(r.title).startsWith(needle) ? 1 : 2;
 	};
 	if (needle)
 		matches.sort(
@@ -349,7 +349,7 @@ export function searchCatalog(
 			const { passage, score } = hit;
 			const snippetParts = createIdeasSearchSnippet(passage.text, text);
 			const url =
-				passage.anchor && record.url.startsWith('/')
+				passage.anchor && record.url.startsWith('/') && !exactDestination(record, needle)
 					? record.url.split('#')[0] + '#' + passage.anchor
 					: record.url;
 			return {
@@ -357,7 +357,7 @@ export function searchCatalog(
 				url,
 				snippet: snippetParts.map((p) => p.text).join(''),
 				snippetParts,
-				section: passage.heading,
+				section: url === record.url ? undefined : passage.heading,
 				score
 			};
 		}),

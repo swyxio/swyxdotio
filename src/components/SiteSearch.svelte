@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
 	import { goto } from '$app/navigation';
+	import { loadTitles } from '$lib/search-titles';
 	let Dialog: typeof import('./SearchDialog.svelte').default | undefined;
 	let opened = false;
 	let launching = false;
@@ -13,6 +14,7 @@
 		)
 			return;
 		launching = true;
+		void loadTitles();
 		origin = document.activeElement instanceof HTMLElement ? document.activeElement : null;
 		try {
 			Dialog = (await import('./SearchDialog.svelte')).default;

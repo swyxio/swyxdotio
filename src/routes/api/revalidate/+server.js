@@ -7,6 +7,7 @@
 import { error, json } from '@sveltejs/kit';
 import grayMatter from 'gray-matter';
 import slugify from 'slugify';
+import { missingPublication } from '$lib/content-publication.js';
 import { refreshContentManifest } from '$lib/content';
 import { readContentCacheGeneration } from '$lib/content-manifest';
 import { assertBlogSlug } from '$lib/slug';
@@ -15,8 +16,8 @@ import { env } from '$env/dynamic/private';
 export const prerender = false;
 
 /**
- * @typedef {{ body?: string, title: string }} GithubWebhookIssue
- * @typedef {{ action: string, issue: GithubWebhookIssue, changes?: { body?: { from?: string }, title?: { from?: string } } }} GithubIssuesWebhook
+ * @typedef {{ body?: string, title: string, html_url?: string, user?: {login:string} }} GithubWebhookIssue
+ * @typedef {{ action: string, label?: {name:string}, issue: GithubWebhookIssue, changes?: { body?: { from?: string }, title?: { from?: string } } }} GithubIssuesWebhook
  */
 
 /**
@@ -99,14 +100,33 @@ export async function POST({ request, platform, fetch }) {
 	const payload = JSON.parse(raw);
 	const slug = deriveSlug(payload.issue);
 	const previousSlug = derivePreviousSlug(payload);
-	let refreshedBlogposts;
-	try {
-		refreshedBlogposts = await refreshContentManifest(fetch, platform?.env?.CONTENT_MANIFEST, {
+	const refresh = () =>
+		refreshContentManifest(fetch, platform?.env?.CONTENT_MANIFEST, {
 			requireManifestWrite: true
 		});
+	let refreshedBlogposts;
+	try {
+		refreshedBlogposts = await refresh();
 	} catch (err) {
 		console.error('Content manifest refresh failed; keeping existing edge cache', err);
 		throw error(502, 'content manifest refresh failed');
+	}
+
+	// GitHub can acknowledge publication before its Issues list includes the new
+	// label (#660). Retry once outside the webhook response using the trusted list.
+	const retry = platform?.context && slug && missingPublication(payload, refreshedBlogposts);
+	if (retry) {
+		platform.context.waitUntil(
+			new Promise((resolve) => setTimeout(resolve, 10_000))
+				.then(refresh)
+				.then((posts) => {
+					if (missingPublication(payload, posts))
+						console.warn('Publication still absent after refresh', { slug });
+				})
+				.catch((err) =>
+					console.error('Publication refresh retry failed', { slug, errorName: err?.name })
+				)
+		);
 	}
 
 	// URLs whose cached render is affected by a publish/edit.
@@ -119,7 +139,8 @@ export async function POST({ request, platform, fetch }) {
 		'/llms.txt',
 		'/llms.md',
 		'/api/listContent.json',
-		'/api/latestPosts.json'
+		'/api/latestPosts.json',
+		'/api/search/titles'
 	];
 	if (slug) {
 		paths.push(`/${slug}`, `/${slug}.md`, `/api/ideas/${slug}.json`);
@@ -132,6 +153,7 @@ export async function POST({ request, platform, fetch }) {
 	return json({
 		ok: true,
 		action: payload.action,
+		publicationRetryScheduled: Boolean(retry),
 		slug,
 		previousSlug,
 		invalidatedPaths: paths,

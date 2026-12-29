@@ -3,6 +3,8 @@ import {
 	filterKeys,
 	type Counts,
 	type FilterKey,
+	matchesFilter,
+	mismatches,
 	type Filters,
 	type ParsedQuery
 } from '../search-filters.ts';
@@ -34,20 +36,6 @@ export function lexicalHits(catalog: Catalog, text: string, answer = false) {
 	return text.length > 4 ? search(0, 2) : hits;
 }
 
-function matches(record: SearchResult, key: FilterKey, value: string) {
-	if (!value || (key === 'type' && value === 'all')) return true;
-	if (key === 'tag') return record.tags.includes(value);
-	if (key === 'after' || key === 'before') {
-		const date = value.length === 4 ? record.year : record.date?.slice(0, 10);
-		return !!record.year && !!date && (key === 'after' ? date > value : date < value);
-	}
-	return record[key] === value;
-}
-
-export function mismatches(record: SearchResult, filters: Filters) {
-	return filterKeys.filter((key) => !matches(record, key, filters[key]));
-}
-
 // Escape user text before matching literal words/phrases. Separate fields with newlines
 // so the end of a heading and the start of the body cannot form an exact phrase.
 function literalPattern(text: string) {
@@ -69,7 +57,7 @@ export function constraints(
 	return {
 		document: (record: SearchResult) =>
 			!rejected.has(record.id) &&
-			!query.excludedFilters.some(({ key, value }) => matches(record, key, value)),
+			!query.excludedFilters.some(({ key, value }) => matchesFilter(record, key, value)),
 		passage: (p: Passage) => phrases.every((pattern) => pattern.test(p.searchable))
 	};
 }
