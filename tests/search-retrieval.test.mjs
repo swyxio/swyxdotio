@@ -216,6 +216,12 @@ test('a release needs its product, including semantic hits and qualifiers beside
 	]);
 	const semantic = async () => catalog.passages.map((_, id) => ({ id: String(id), score: 0.99 }));
 	for (const [text, expected] of [
+		['Summarize 3.0 Software', ['/software']],
+		['How did Software 3.0 affect developers?', ['/software']],
+		[
+			'Compare Clone Open Source Apps and Learn in Public. Use React 18.2 in the examples.',
+			['/clone-open-source-apps', '/learn-in-public']
+		],
 		['What changed in Python 3.0?', ['/python']],
 		['What changed in Ruby 3.0?', []],
 		['What changed in 3.0 Python?', ['/python']],

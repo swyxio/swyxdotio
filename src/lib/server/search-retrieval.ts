@@ -99,7 +99,9 @@ function comparisonParts(text: string) {
 		text.match(
 			/^(?:compare|contrast|(?:what(?:'s| is) the )?difference between)\s+(.+?)\s+(?:and|with|versus|vs\.?)\s+([^?!\n]+)/i
 		) ?? text.match(/^(.+?)\s+(?:versus|vs\.?)\s+([^?!\n]+)/i);
-	return comparison ? comparison.slice(1, 3) : [text];
+	// Keep decimal points and dotted names. A later sentence is an instruction,
+	// not another release constraint on the final article.
+	return comparison ? [comparison[1], comparison[2].split(/\.(?=\s|$)/u, 1)[0]] : [text];
 }
 
 // Prefer the longest non-overlapping titles, in reading order. When only one
@@ -153,16 +155,30 @@ const versionContext = new Set([
 	'versus',
 	'vs'
 ]);
-function subjectRequirements(text: string) {
+function subjectRequirements(catalog: Catalog, text: string) {
 	const words = searchWords(normalizeSearch(text));
 	const required = words.filter(specificTerm);
 	for (const [i, word] of words.entries()) {
 		if (!/^\d+\./.test(word)) continue;
 		const before = words[i - 1];
-		const product = [
+		const choices = [
 			before === 'version' || before === 'release' ? words[i - 2] : before,
 			words[i + 1]
-		].find((term) => term && !versionContext.has(term) && !/^\d/.test(term));
+		].filter((term) => term && !versionContext.has(term) && !/^\d/.test(term));
+		// Resolve ambiguous neighbors ("Summarize 3.0 Software") using published
+		// titles. Avoid turning an arbitrary instruction into a mandatory term.
+		const product =
+			choices.length < 2
+				? choices[0]
+				: choices.find((term) =>
+						catalog.records.some((record) => {
+							if (record.type !== 'article') return false;
+							const title = searchWords(normalizeSearch(record.title));
+							return title.some(
+								(t, j) => t === word && (title[j - 1] === term || title[j + 1] === term)
+							);
+						})
+					);
 		if (product && !required.includes(product)) required.push(product);
 	}
 	return required;
@@ -202,7 +218,7 @@ export function prepareAssistantSources(
 	// Compare each release independently. A source about the second release
 	// need not mention the first one or repeat the wording of the question.
 	const eligibleFor = (text: string) => {
-		const required = subjectRequirements(text);
+		const required = subjectRequirements(catalog, text);
 		return (p: Passage) =>
 			p.record.type === 'article' &&
 			!p.metadata &&
