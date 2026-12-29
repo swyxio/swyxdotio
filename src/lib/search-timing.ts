@@ -1,10 +1,18 @@
 import { publicSearchName } from './search-cases.js';
 import type { Filters } from './search-filters';
 
+// The results component mounts after client navigation has already loaded its data.
+// A direct document load starts at the browser time origin. Only the persistent
+// layout's client-side navigation hook updates this number.
+let resultsStart = 0;
+export function startResultsTimer() {
+	resultsStart = performance.now();
+}
+
 export function measureSearch(
 	query: Filters & { q: string },
 	surface: 'dialog' | 'results' = 'dialog',
-	start = performance.now()
+	start = surface === 'results' ? resultsStart : performance.now()
 ) {
 	const name = publicSearchName(query);
 	let first: number | undefined;
