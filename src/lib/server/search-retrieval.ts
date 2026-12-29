@@ -1,10 +1,10 @@
 import { tokenizer } from '@orama/orama/components';
-import type { ParsedQuery } from '../search-filters.ts';
+import { mismatches, type ParsedQuery } from '../search-filters.ts';
 import { createIdeasSearchSnippet } from '../ideas-search-snippet.js';
 import { SEARCH_STOP_WORDS } from '../search-terms.js';
 import { normalizeSearch, type SearchResult } from '../site-search.js';
 import type { createSearchIndex } from './site-search.js';
-import { constraints, lexicalHits, mismatches } from './search-matching.ts';
+import { constraints, lexicalHits } from './search-matching.ts';
 
 type Catalog = ReturnType<typeof createSearchIndex>;
 type Passage = Catalog['passages'][number];

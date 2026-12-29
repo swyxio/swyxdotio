@@ -78,7 +78,8 @@ export async function handle({ event, resolve }) {
 	if (cacheUrl.pathname.startsWith('/og/')) cacheUrl.search = '';
 	if (
 		cacheUrl.pathname === '/api/listContent.json' ||
-		cacheUrl.pathname === '/api/latestPosts.json'
+		cacheUrl.pathname === '/api/latestPosts.json' ||
+		cacheUrl.pathname === '/api/search/titles'
 	) {
 		cacheUrl.search = '';
 	}

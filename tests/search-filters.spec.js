@@ -392,3 +392,126 @@ test('closing an answer returns focus to Ask without changing results', async ({
 	await expect(page.locator('.assistant')).toHaveCount(0);
 	expect(await results.locator('a').allTextContents()).toEqual(titles);
 });
+test('known writing opens while the full search is still pending', async ({ page }) => {
+	const titles = page.waitForResponse('**/api/search/titles');
+	let release = () => {};
+	const stalled = new Promise((resolve) => {
+		release = () => resolve(undefined);
+	});
+	await page.route('**/api/search?*', async (route) => {
+		await stalled;
+		await route.abort();
+	});
+	await page.keyboard.press('Control+k');
+	const input = page.locator('#site-search');
+	const first = page.locator('.search-result').first();
+	try {
+		const index = await (await titles).json();
+		const article = index.find((/** @type {{url:string}} */ item) => item.url === '/shorter');
+		expect(article.title).toContain('shorter');
+		expect(Object.keys(article).sort()).toEqual([
+			'date',
+			'id',
+			'source',
+			'tags',
+			'title',
+			'type',
+			'url',
+			'year'
+		]);
+		await input.fill('shorter');
+		await expect(first).toHaveAttribute('href', '/shorter');
+		await page.getByRole('button', { name: 'Writing', exact: true }).click();
+		await expect(input).toHaveValue('shorter type:article ');
+		await expect(first).toHaveAttribute('href', '/shorter');
+		await expect(first).toHaveAttribute('aria-selected', 'true');
+		await expect(page.locator('.search-status')).toContainText('Title matches');
+		await input.press('Enter');
+		await expect(page).toHaveURL(/\/shorter$/);
+	} finally {
+		release();
+	}
+});
+
+test('a delayed full search keeps keyboard selection and the article link', async ({ page }) => {
+	const titles = [
+		{
+			id: 'article:/shorter',
+			title: 'A game, only shorter',
+			type: 'article',
+			url: '/shorter',
+			year: '2026',
+			tags: []
+		},
+		{
+			id: 'article:/notes',
+			title: 'Shorter notes',
+			type: 'article',
+			url: '/notes',
+			year: '2025',
+			tags: []
+		}
+	];
+	await page.route('**/api/search/titles', (route) => route.fulfill({ json: titles }));
+	let release = () => {};
+	const stalled = new Promise((resolve) => {
+		release = () => resolve(undefined);
+	});
+	await page.route('**/api/search?*', async (route) => {
+		await stalled;
+		await route.fulfill({
+			json: { total: 2, results: [titles[1], { ...titles[0], url: '/shorter#body' }] }
+		});
+	});
+	await page.keyboard.press('Control+k');
+	const input = page.locator('#site-search');
+	await input.fill('shorter type:article ');
+	const first = page.locator('.search-result').first();
+	await expect(first).toHaveAttribute('href', '/shorter');
+	await input.press('ArrowDown');
+	const selected = page.locator('.search-result[aria-selected=true]');
+	await expect(selected).toHaveAttribute('href', '/notes');
+	release();
+	await expect(page.locator('.search-status')).toContainText('2 catalog matches');
+	await expect(first).toHaveAttribute('href', '/shorter');
+	await expect(selected).toHaveAttribute('href', '/notes');
+});
+
+test('a title lookup failure leaves full-text search available', async ({ page }) => {
+	await page.route('**/api/search/titles', (route) => route.abort());
+	await page.route('**/api/search?*', (route) =>
+		route.fulfill({
+			json: {
+				total: 1,
+				results: [
+					{
+						id: 'article:/note',
+						type: 'article',
+						title: 'Essay',
+						url: '/note#section',
+						year: '',
+						snippet: 'A shorter paragraph.'
+					}
+				]
+			}
+		})
+	);
+	await page.keyboard.press('Control+k');
+	await page.locator('#site-search').fill('shorter');
+	await expect(page.locator('.search-result').first()).toHaveAttribute('href', '/note#section');
+});
+
+test('title matches remain usable on full search failure and clear on an incompatible filter', async ({
+	page
+}) => {
+	await page.route('**/api/search?*', (route) => route.fulfill({ status: 503 }));
+	await page.keyboard.press('Control+k');
+	const input = page.locator('#site-search');
+	await input.fill('shorter type:article ');
+	const first = page.locator('.search-result').first();
+	await expect(first).toHaveAttribute('href', '/shorter');
+	await expect(page.locator('.search-status')).toContainText('Full search unavailable');
+	await expect(first).toHaveAttribute('aria-selected', 'true');
+	await page.getByRole('button', { name: 'Talks', exact: true }).click();
+	await expect(page.locator('.search-result[href="/shorter"]')).toHaveCount(0);
+});

@@ -1,4 +1,4 @@
-import { normalizeSearch, SEARCH_TYPES } from './site-search.js';
+import { normalizeSearch, SEARCH_TYPES, type SearchResult } from './site-search.js';
 
 export const facets = {
 	type: { label: 'Content', empty: 'Everything' },
@@ -17,6 +17,22 @@ type Token = { key: FilterKey; value: string; start: number; end: number; error:
 export const examples = ['react type:podcast', '"learn in public"', 'AI after:2023 -crypto'];
 export const maxQuery = 120;
 export const maxInput = 360;
+
+type FilterFields = Pick<SearchResult, 'type' | 'year' | 'tags' | 'source' | 'date'>;
+
+export function matchesFilter(record: FilterFields, key: FilterKey, value: string) {
+	if (!value || (key === 'type' && value === 'all')) return true;
+	if (key === 'tag') return record.tags.includes(value);
+	if (key === 'after' || key === 'before') {
+		const date = value.length === 4 ? record.year : record.date?.slice(0, 10);
+		return !!record.year && !!date && (key === 'after' ? date > value : date < value);
+	}
+	return record[key] === value;
+}
+
+export function mismatches(record: FilterFields, filters: Filters) {
+	return filterKeys.filter((key) => !matchesFilter(record, key, filters[key]));
+}
 
 function invalidRange({ after, before }: Filters) {
 	return (

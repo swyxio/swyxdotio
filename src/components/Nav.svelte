@@ -1,5 +1,6 @@
 <script>
 	import { page } from '$app/stores';
+	import { loadTitles } from '$lib/search-titles';
 	export let onSearch = () => {};
 
 	let isDark = false;
@@ -73,6 +74,8 @@
 				class="search-trigger"
 				aria-label="Search swyx.io"
 				aria-haspopup="dialog"
+				on:mouseenter={loadTitles}
+				on:focus={loadTitles}
 				on:click={(event) => {
 					event.preventDefault();
 					onSearch();

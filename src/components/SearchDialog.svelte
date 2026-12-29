@@ -6,12 +6,15 @@
 	import SearchExamples from './SearchExamples.svelte';
 	import SearchInput from './SearchInput.svelte';
 	import { parseQuery, setFilter, type ParsedQuery, type Vocabulary } from '$lib/search-filters';
+	import { loadTitles, matchTitles, type SearchTitle } from '$lib/search-titles';
 	export let onClose: () => void;
 	let dialog: HTMLDialogElement;
 	let input: HTMLInputElement;
 	let resultArea: HTMLDivElement;
 	let query = '';
 	let vocabulary: Vocabulary | undefined;
+	let titles: SearchTitle[] = [];
+	let selectedId = '';
 	let selected = 0;
 	let results: SearchResult[] = [];
 	let loading = false;
@@ -28,14 +31,27 @@
 	$: common = parsed.tokens.length ? [] : commonMatches(parsed.q, type);
 	$: catalogMatches =
 		!parsed.error && (parsed.tokens.length > 0 || parsed.q.length >= 2) && !loading && !failed;
-	$: suggestions = failed ? COMMON_DESTINATIONS : catalogMatches ? results : common;
+	$: quick = composing || (!loading && !failed) ? [] : matchTitles(titles, parsed);
+	$: fallback = failed && !quick.length;
+	$: suggestions = fallback
+		? COMMON_DESTINATIONS
+		: loading || failed
+			? quick
+			: catalogMatches
+				? results
+				: common;
+	$: selected = selectedId
+		? suggestions.findIndex((item) => item.id === selectedId)
+		: fallback
+			? -1
+			: 0;
 	function update(search: ParsedQuery, isComposing: boolean) {
 		clearTimeout(timer);
 		request?.abort();
 		revision++;
 		results = [];
 		total = 0;
-		selected = 0;
+		selectedId = '';
 		failed = false;
 		loading = !search.error && (search.tokens.length > 0 || search.q.length >= 2);
 		if (resultArea) resultArea.scrollTop = 0;
@@ -49,7 +65,14 @@
 				if (!response.ok) throw new Error('Search unavailable');
 				const data = await response.json();
 				if (version !== revision) return;
+				// Add snippets without moving the first title or redirecting it to a section.
 				results = data.results;
+				const first = quick[0];
+				const index = results.findIndex((item) => item.id === first?.id);
+				if (index >= 0) {
+					const [match] = results.splice(index, 1);
+					results.unshift({ ...match, url: first.url });
+				}
 				total = data.total;
 			} catch (error) {
 				if (
@@ -57,7 +80,6 @@
 					!(error instanceof DOMException && error.name === 'AbortError')
 				) {
 					failed = true;
-					selected = -1;
 				}
 			} finally {
 				if (version === revision) loading = false;
@@ -78,13 +100,14 @@
 		if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
 			event.preventDefault();
 			if (!suggestions.length) return;
-			selected =
+			const next =
 				selected < 0
 					? event.key === 'ArrowDown'
 						? 0
 						: suggestions.length - 1
 					: (selected + (event.key === 'ArrowDown' ? 1 : -1) + suggestions.length) %
 						suggestions.length;
+			selectedId = suggestions[next].id;
 			await tick();
 			document
 				.getElementById(`site-search-option-${selected}`)
@@ -116,6 +139,9 @@
 			dialog.close();
 	}
 	onMount(() => {
+		void loadTitles().then((items) => {
+			titles = items;
+		});
 		dialog.showModal();
 		input.focus();
 		return () => {
@@ -161,11 +187,13 @@
 		{#if !query.trim()}<SearchExamples {input} />{/if}
 		<p class="search-status" role="status">
 			{#if failed}
-				Search is temporarily unavailable. Showing common pages instead of catalog matches.
+				{quick.length
+					? 'Title matches · Full search unavailable'
+					: 'Search is temporarily unavailable. Showing common pages.'}
 			{:else if parsed.error}
 				Edit the filter to continue.
 			{:else if loading}
-				Searching the catalog…
+				{quick.length ? 'Title matches · Searching full text…' : 'Searching the catalog…'}
 			{:else if catalogMatches}
 				{total} catalog {total === 1 ? 'match' : 'matches'}
 			{:else}
@@ -175,7 +203,7 @@
 		<div
 			id="site-search-options"
 			role="listbox"
-			aria-label={catalogMatches ? 'Search results' : 'Common destinations'}
+			aria-label={catalogMatches || quick.length ? 'Search results' : 'Common destinations'}
 		>
 			{#each suggestions as result, i (result.id)}
 				<a
@@ -200,7 +228,7 @@
 				</a>
 			{/each}
 		</div>
-		{#if !loading && !failed && catalogMatches && !results.length}<p class="search-empty">
+		{#if catalogMatches && !results.length}<p class="search-empty">
 				No matches. Try a broader phrase or another content type.
 			</p>{/if}
 		{#if !parsed.error && !catalogMatches && !suggestions.length && !loading && !failed}<p
