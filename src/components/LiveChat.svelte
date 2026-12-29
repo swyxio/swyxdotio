@@ -4,6 +4,7 @@
 	import { resolve } from '$app/paths';
 	import { QUIET_PRESENCE, PRESENCE_REACTIONS } from '$lib/presence-client';
 	import {
+		hasPromptBlank,
 		CHAT_NICK_LIMIT,
 		OWNER_NICK,
 		isReservedChatNick,
@@ -526,10 +527,11 @@
 		else panel?.focus({ preventScroll: true });
 	}
 
-	async function closeChat() {
+	/** @param {boolean} remember */
+	async function closeChat(remember = true) {
 		collapsed = true;
 		showReaders = false;
-		saveChatChoice();
+		if (remember && !openedFromSettings) saveChatChoice();
 		disconnect();
 		await tick();
 		(openedFromSettings ? settingsButton : launcher)?.focus({ preventScroll: true });
@@ -547,7 +549,7 @@
 		)
 			return;
 		showReaders = false;
-		void closeChat();
+		void closeChat(false);
 	}
 
 	/** @param {MouseEvent} event @param {string} id @param {string} pageKey */
@@ -565,10 +567,10 @@
 		if (pageKey === presence.pageKey) {
 			event.preventDefault();
 			// Closing the chat can change the reading column on wide screens.
-			void closeChat().then(() => requestAnimationFrame(() => onFollowReader(id, pageKey)));
+			void closeChat(false).then(() => requestAnimationFrame(() => onFollowReader(id, pageKey)));
 		} else {
 			onFollowReader(id, pageKey);
-			void closeChat();
+			void closeChat(false);
 		}
 	}
 
@@ -582,7 +584,7 @@
 	function submitChat(text) {
 		if (!nickDraft.trim() || pending || socket?.readyState !== WebSocket.OPEN) return;
 		if (text === null && !privateNick) return;
-		if (text?.includes('___')) return;
+		if (text && hasPromptBlank(text)) return;
 		notice = '';
 		commitGuest();
 		const requestId = crypto.randomUUID();
@@ -644,6 +646,7 @@
 			return;
 		}
 		showReaders = false;
+		openedFromSettings = false;
 		if (!socket) connect();
 		saveChatChoice();
 		if (document.visibilityState === 'visible') unread = 0;
@@ -882,8 +885,11 @@
 						>
 					</div>
 				</details>
-				<button type="button" class="chat-close" aria-label="Close chat" on:click={closeChat}
-					>×</button
+				<button
+					type="button"
+					class="chat-close"
+					aria-label="Close chat"
+					on:click={() => closeChat()}>×</button
 				>
 			</div>
 			<div class="presence-bar">
@@ -939,7 +945,7 @@
 										on:change={(event) => setPreference('positions', event.currentTarget.checked)}
 									/> Show reading positions</label
 								>
-								<p>Shows a marker at each shared reading position.</p>
+								<p>Shows the last shared spot along the edge of the page.</p>
 							</fieldset>
 							{#if presence.connected}
 								<p>
@@ -958,14 +964,16 @@
 													<div class="reader-names">
 														{#each item.readers as reader, index (reader.id)}
 															{#if index > 0},
-															{/if}<a
-																href={resolve(/** @type {`/${string}`} */ (item.path || '/'))}
-																class:owner={reader.nick === OWNER_NICK}
-																aria-label={`Find ${reader.nick} on ${item.title || item.path}`}
-																title={`Find ${reader.nick} on this page`}
-																on:click={(event) => followReader(event, reader.id, item.key)}
-																>{reader.nick}</a
-															>
+															{/if}{#if reader.canFollow}<a
+																	href={resolve(/** @type {`/${string}`} */ (item.path || '/'))}
+																	class:owner={reader.nick === OWNER_NICK}
+																	aria-label={`Find ${reader.nick} on ${item.title || item.path}`}
+																	title={`Find ${reader.nick} on this page`}
+																	on:click={(event) => followReader(event, reader.id, item.key)}
+																	>{reader.nick}</a
+																>{:else}<span class:owner={reader.nick === OWNER_NICK}
+																	>{reader.nick}</span
+																>{/if}
 														{/each}
 													</div>
 												{/if}
@@ -1038,14 +1046,16 @@
 													{#if item.readers.length}
 														{#each item.readers.slice(0, 2) as reader, index (reader.id)}
 															{#if index > 0},
-															{/if}<a
-																href={resolve(/** @type {`/${string}`} */ (item.path || '/'))}
-																class:owner={reader.nick === OWNER_NICK}
-																aria-label={`Find ${reader.nick} on ${item.title || item.path}`}
-																title={`Find ${reader.nick} on this page`}
-																on:click={(event) => followReader(event, reader.id, item.key)}
-																>{reader.nick}</a
-															>
+															{/if}{#if reader.canFollow}<a
+																	href={resolve(/** @type {`/${string}`} */ (item.path || '/'))}
+																	class:owner={reader.nick === OWNER_NICK}
+																	aria-label={`Find ${reader.nick} on ${item.title || item.path}`}
+																	title={`Find ${reader.nick} on this page`}
+																	on:click={(event) => followReader(event, reader.id, item.key)}
+																	>{reader.nick}</a
+																>{:else}<span class:owner={reader.nick === OWNER_NICK}
+																	>{reader.nick}</span
+																>{/if}
 														{/each}
 														{#if item.count > 2}<button type="button" on:click={toggleReaders}
 																>+{item.count - 2} more</button
@@ -1231,10 +1241,10 @@
 									!!pending ||
 									!nickDraft.trim() ||
 									!draft.trim() ||
-									draft.includes('___')}>send ↵</button
+									hasPromptBlank(draft)}>send ↵</button
 							>
 						</div>
-						{#if draft.includes('___')}<p class="chat-error" role="status">
+						{#if hasPromptBlank(draft)}<p class="chat-error" role="status">
 								Fill in the blanks before sending.
 							</p>{/if}
 						{#if notice}<span class="chat-notice-text" role="status">{notice}</span>{/if}
@@ -1647,8 +1657,8 @@
 	}
 	.chat-nick.owner,
 	.nick-field input.owner,
-	.reader-pages .reader-names a.owner,
-	.chat-reading .chat-reading-names a.owner {
+	.reader-pages .reader-names .owner,
+	.chat-reading .chat-reading-names .owner {
 		color: #ffd166;
 	}
 	.chat-text {
