@@ -53,7 +53,7 @@ export const QUIET_PRESENCE = { cursors: false, sharing: false, positions: false
 /**
  * @typedef {{ pageKey: string | null, hidden: boolean, preferences: PresencePreferences, ownerOnline: boolean, wave: string, admitted: boolean, connected: boolean,
  * stopped: boolean, pages: { key: string, path: string | null, title: string, count: number,
- * readers: { id: string, nick: string }[] }[],
+ * readers: { id: string, nick: string, canFollow: boolean }[] }[],
  * otherCount: number }} PresenceSummary
  */
 /**

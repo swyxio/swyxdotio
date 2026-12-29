@@ -86,18 +86,28 @@
 	let lastSentNick = '';
 	let lastNickAt = 0;
 	$: if (mounted && typeof nick === 'string' && typeof ownerToken === 'string') scheduleNick();
+	// Reading-only viewers see a rail marker at a desktop reader's shared
+	// passage even when their last update came from a mouse or a tap.
 	$: peerList = [...peers.values()].filter(
 		(peer) =>
-			peer.id !== selfId && (peer.mode === 'r' ? preferences.positions : preferences.cursors)
+			peer.id !== selfId && (preferences.positions || (preferences.cursors && peer.mode !== 'r'))
 	);
+	// Membership changes on joins, leaves and mode changes. Pointer motion
+	// alone must not rebuild the sitewide roster or rerender chat.
+	$: visibleIds = peerList.map((peer) => peer.id).join(' ');
+	$: visibleReaders = new Set(visibleIds.split(' '));
 	$: readersByPage = [...siteReaders.entries()].reduce((pages, [id, reader]) => {
 		if (id !== selfId) {
 			const readers = pages.get(reader.key) || [];
-			readers.push({ id, nick: reader.nick });
+			readers.push({
+				id,
+				nick: reader.nick,
+				canFollow: viewing && (reader.key !== pageKey || visibleReaders.has(id))
+			});
 			pages.set(reader.key, readers);
 		}
 		return pages;
-	}, /** @type {Map<string, { id: string, nick: string }[]>} */ (new SvelteMap()));
+	}, /** @type {Map<string, { id: string, nick: string, canFollow: boolean }[]>} */ (new SvelteMap()));
 	$: otherPages = [...sitePages.entries()]
 		.map(([key, value]) => ({
 			key,
@@ -141,7 +151,7 @@
 		if (
 			!peer ||
 			peer.id === selfId ||
-			(peer.mode === 'r' ? !preferences.positions : !preferences.cursors)
+			!(preferences.positions || (preferences.cursors && peer.mode !== 'r'))
 		)
 			return;
 		clearReaderFollow();
@@ -336,7 +346,7 @@
 			selfId = frame.selfId;
 			peers = new SvelteMap(frame.peers.map((peer) => [peer.id, peer]));
 			syncNick();
-		} else if (frame.type === 'reaction' && !peerList.some((peer) => peer.id === frame.id)) {
+		} else if (frame.type === 'reaction' && !visibleReaders.has(frame.id)) {
 			// Keep an explicit wave visible in the pill even without a cursor.
 			wave = frame.reaction;
 			window.clearTimeout(waveTimer);
@@ -671,7 +681,7 @@
 			{@const owner = name === OWNER_NICK}
 			{@const color = owner ? '#ffd166' : peer.color}
 			{@const label = peerLabel(peer.country, owner ? 'swyx, site owner' : name)}
-			{#if peer.mode === 'r'}
+			{#if peer.mode === 'r' || !preferences.cursors}
 				<span
 					class:owner
 					class="rail-marker"

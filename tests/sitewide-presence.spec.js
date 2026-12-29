@@ -242,6 +242,9 @@ test('following a named reader jumps to their cursor across pages and on the sam
 		await samePageBob.click();
 		await expect(page).toHaveURL(/\/learn-in-public$/);
 		await expect
+			.poll(() => page.evaluate(() => localStorage.getItem('swyx:chat:open:v1')))
+			.toBe('open');
+		await expect
 			.poll(() => page.evaluate(() => window.scrollY))
 			.toBeCloseTo(expectedAfterScroll, 0);
 		await expect(page.locator('.remote-cursor').filter({ hasText: 'Bob' })).toBeVisible();
@@ -1051,4 +1054,37 @@ test('quiet desktop and mobile defaults, independent options, persisted sharing 
 	await page.reload();
 	await expect(settings).toBeVisible();
 	await expect(page.locator('#live-chat, .live-presence')).toHaveCount(0);
+});
+
+test('desktop reading markers survive pointer moves with cursors off and names stay inert by default', async ({
+	page,
+	context,
+	browser
+}) => {
+	const readers = mockReaders();
+	await readers.install(context);
+	await page.goto(baseUrl + '/america250');
+	const bob = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+	try {
+		await readers.install(bob, true);
+		await bob.addInitScript(() => localStorage.setItem('swyx:chat:nick:v1', 'Bob'));
+		const other = await bob.newPage();
+		await other.goto(baseUrl + '/america250');
+		const settings = page.getByRole('button', { name: 'Live reader settings' });
+		await settings.click();
+		const panel = page.getByRole('region', { name: 'Live readers' });
+		await expect(panel.getByText('Bob', { exact: true })).toBeVisible({ timeout: 10000 });
+		await expect(panel.getByRole('link', { name: /Find Bob/ })).toHaveCount(0);
+		await page.getByLabel('Show reading positions').check();
+		await other.mouse.move(340, 500);
+		await expect.poll(() => readers.position('Bob')?.mode).toBe('d');
+		await expect(page.locator('.rail-marker')).toContainText('Bob');
+		await expect(page.locator('.remote-cursor, .offscreen-marker')).toHaveCount(0);
+		await expect(panel.getByRole('link', { name: /Find Bob/ })).toHaveCount(1);
+		await page.getByLabel('Show reading positions').uncheck();
+		await expect(page.locator('.rail-marker')).toHaveCount(0);
+		await expect(panel.getByRole('link', { name: /Find Bob/ })).toHaveCount(0);
+	} finally {
+		await bob.close();
+	}
 });

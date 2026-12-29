@@ -60,6 +60,8 @@ test('quick prompts fill a blank, hide while composing, and never send automatic
 	await page.keyboard.type('Singapore');
 	await expect(composer).toHaveValue("hey everyone, i'm from Singapore 👋");
 	await expect(log.getByText("hey everyone, i'm from Singapore 👋")).toHaveCount(0);
+	await composer.fill('My existing draft___with underscores');
+	await expect(chat.locator('button[type="submit"]')).toBeEnabled();
 	await composer.fill('My existing draft');
 	await expect(prompts).toHaveCount(0);
 	await composer.fill('');
