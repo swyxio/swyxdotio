@@ -360,6 +360,18 @@ test('reader and Chromium stalls keep bounded same-request phases only', () => {
 		{ ...data, surface: 'probe', first: 1100, duration: 1200 }
 	);
 	assert.equal(probe.properties.browser_stall, true);
+	const timeout = searchEvent(
+		{ q: 'games' },
+		{ surface: 'probe', status: 'error', duration: 10007, count: 0, phases: { open_ms: 10007 } }
+	);
+	assert.equal(timeout.properties.browser_stall, true);
+	assert.equal(timeout.properties.first_result_ms, undefined);
+	assert.equal(timeout.properties.open_ms, 10007);
+	const api = searchEvent(
+		{ q: 'games' },
+		{ surface: 'probe', status: 'error', duration: 10007, count: 0 }
+	);
+	assert.equal(api.properties.browser_stall, undefined);
 	assert.equal(probe.properties.index_ms, 90);
 	assert.equal(probe.properties.cache, 'miss');
 	const bad = normalizeTiming({
