@@ -1,4 +1,4 @@
-import { components } from '@orama/orama';
+import { components, type AnyOrama } from '@orama/orama';
 import { radix } from '@orama/orama/trees';
 
 // The catalog is immutable. Its tokenizer emits each word once per field and
@@ -11,9 +11,17 @@ class PassageTree extends radix.RadixTree {
 		const ids = this.postings.get(word);
 		if (ids) ids.push(id);
 		else {
-			this.postings.set(word, [id]);
-			super.insert(word, id);
+			this.restore(word, [id]);
 		}
+	}
+
+	entries() {
+		return [...this.postings];
+	}
+
+	restore(word: string, ids: number[]) {
+		this.postings.set(word, ids);
+		super.insert(word, ids[0]);
 	}
 
 	override find(params: Parameters<radix.RadixTree['find']>[0]) {
@@ -54,4 +62,59 @@ export function passageIndex(): ReturnType<typeof components.index.createIndex> 
 			}
 		}
 	};
+}
+
+type Index = ReturnType<ReturnType<typeof components.index.createIndex>['create']>;
+type SavedField = { words: [string, number[]][]; lengths: number[]; average: number };
+
+// Orama's default JSON contains only the first ID from each radix node.
+// Keep our complete posting lists in insertion order, plus the BM25 inputs.
+// The stored averages preserve the exact floating-point accumulation order.
+export function savePostings(index: Index) {
+	const fields: Record<string, SavedField> = {};
+	for (const [field, tree] of Object.entries(index.indexes)) {
+		if (!(tree.node instanceof PassageTree)) throw new Error('Expected passage tree');
+		fields[field] = {
+			words: tree.node.entries(),
+			lengths: Object.values(index.fieldLengths[field]) as number[],
+			average: index.avgFieldLength[field]
+		};
+	}
+	return fields;
+}
+
+// IDs are dense and stable for a given ordered projection. The caller always
+// joins hits to the live passages by ID. No duplicate documents in the snapshot.
+export function restorePostings(engine: AnyOrama, raw: string, count: number) {
+	const fields: Record<string, SavedField> = JSON.parse(raw);
+	const index = engine.data.index as Index;
+	for (let i = 0; i < count; i++) {
+		const id = String(i);
+		const internalId = components.internalDocumentIDStore.getInternalDocumentId(
+			engine.internalDocumentIDStore,
+			id
+		);
+		engine.documentsStore.store(engine.data.docs, id, internalId, { id });
+	}
+	for (const [field, tree] of Object.entries(index.indexes)) {
+		const { words, lengths, average } = fields[field];
+		if (
+			!(tree.node instanceof PassageTree) ||
+			lengths.length !== count ||
+			!Number.isFinite(average)
+		)
+			throw new Error('Invalid passage index');
+		const freq = index.frequencies[field];
+		const counts = index.tokenOccurrences[field];
+		index.avgFieldLength[field] = average;
+		for (let i = 0; i < count; i++) {
+			index.fieldLengths[field][i + 1] = lengths[i];
+			freq[i + 1] = Object.create(null);
+		}
+		for (const [word, ids] of words) {
+			tree.node.restore(word, ids);
+			counts[word] = ids.length;
+			for (const id of ids) freq[id]![word] = 1 / lengths[id - 1];
+		}
+	}
 }

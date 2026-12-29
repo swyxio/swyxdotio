@@ -79,26 +79,35 @@ const env = {
 };
 const vite = await createServer({ root, server: { middlewareMode: true }, appType: 'custom' });
 try {
-	const { listAllContent } = await vite.ssrLoadModule('/src/lib/list-all-content.js');
-	const { createSearchIndex, projectSearchCatalog, parseSearchRedirects } =
-		await vite.ssrLoadModule('/src/lib/server/site-search.js');
-	const { warmEmbeddings, publishVectorSnapshot } = await vite.ssrLoadModule(
-		'/src/lib/server/search-embeddings.js'
-	);
-	const items = await listAllContent(fetch);
-	const redirects = parseSearchRedirects(
-		readFileSync(new URL('../_redirects', import.meta.url), 'utf8')
-	);
-	const catalog = createSearchIndex(projectSearchCatalog(items, redirects), items);
-	await catalog.prepare(env.CONTENT_MANIFEST);
-	console.log(
-		JSON.stringify({ publicRecords: catalog.records.length, passages: catalog.passages.length })
-	);
-	console.log(JSON.stringify({ snapshot: await publishVectorSnapshot(env) }));
-	for (let batch = 0; batch < 1000; batch++) {
-		const state = await warmEmbeddings(catalog, env);
-		console.log(JSON.stringify({ batch, ...state }));
-		if (!state.remaining || state.capped) break;
+	if (process.argv.includes('--lexical-only')) {
+		// Rebuild against the published KV manifest without GitHub, D1 or inference.
+		const { readContentManifest } = await vite.ssrLoadModule('/src/lib/content-manifest.js');
+		const { publishSearchIndex } = await vite.ssrLoadModule('/src/lib/server/search-publish.js');
+		const manifest = await readContentManifest(env.CONTENT_MANIFEST);
+		if (!manifest) throw new Error('No published content manifest');
+		console.log(JSON.stringify(await publishSearchIndex(manifest.blogposts, env.CONTENT_MANIFEST)));
+	} else {
+		const { listAllContent } = await vite.ssrLoadModule('/src/lib/list-all-content.js');
+		const { createSearchIndex, projectSearchCatalog, parseSearchRedirects } =
+			await vite.ssrLoadModule('/src/lib/server/site-search.js');
+		const { warmEmbeddings, publishVectorSnapshot } = await vite.ssrLoadModule(
+			'/src/lib/server/search-embeddings.js'
+		);
+		const items = await listAllContent(fetch);
+		const redirects = parseSearchRedirects(
+			readFileSync(new URL('../_redirects', import.meta.url), 'utf8')
+		);
+		const catalog = createSearchIndex(projectSearchCatalog(items, redirects), items);
+		await catalog.publish(env.CONTENT_MANIFEST);
+		console.log(
+			JSON.stringify({ publicRecords: catalog.records.length, passages: catalog.passages.length })
+		);
+		console.log(JSON.stringify({ snapshot: await publishVectorSnapshot(env) }));
+		for (let batch = 0; batch < 1000; batch++) {
+			const state = await warmEmbeddings(catalog, env);
+			console.log(JSON.stringify({ batch, ...state }));
+			if (!state.remaining || state.capped) break;
+		}
 	}
 } finally {
 	await vite.close();

@@ -13,6 +13,7 @@ import {
 } from '../src/lib/server/site-search.js';
 
 const raw = readFileSync('test-results/search-catalog.json', 'utf8');
+const postings = 'test-results/search-postings.json';
 const path = 'test-results/search-passages.json';
 const redirects = parseSearchRedirects(readFileSync('_redirects', 'utf8'));
 const catalog = () => {
@@ -21,19 +22,22 @@ const catalog = () => {
 };
 const mode = process.argv[2];
 if (!mode) {
-	await catalog().prepare({
+	await catalog().publish({
 		get: async () => null,
-		put: async (_, value) => writeFileSync(path, value)
+		put: async (key, value) =>
+			writeFileSync(key.startsWith('search-lexical:') ? postings : path, value)
 	});
 	console.log(
 		'Corpus SHA-256',
 		createHash('sha256').update(raw).digest('hex'),
 		'snapshot bytes',
-		readFileSync(path).length
+		readFileSync(path).length,
+		'postings bytes',
+		readFileSync(postings).length
 	);
 	const rows = [];
 	for (let i = 0; i < 5; i++)
-		for (const variant of ['runtime', 'snapshot', 'empty']) {
+		for (const variant of ['runtime', 'snapshot', 'restored', 'empty']) {
 			const row = JSON.parse(
 				execFileSync(process.execPath, [process.argv[1], variant], { encoding: 'utf8' })
 			);
@@ -41,7 +45,7 @@ if (!mode) {
 				throw Error('Retrieval changed');
 			rows.push(row);
 		}
-	for (const variant of ['runtime', 'snapshot', 'empty']) {
+	for (const variant of ['runtime', 'snapshot', 'restored', 'empty']) {
 		const samples = rows.filter((r) => r.mode === variant);
 		const median = (key) =>
 			samples
@@ -61,7 +65,8 @@ if (!mode) {
 	for (const item of paraphrases(catalog())) rowsByQuestion.push(await item.evaluate());
 	console.table(rowsByQuestion);
 } else {
-	const snapshot = mode === 'snapshot' ? readFileSync(path, 'utf8') : null;
+	const snapshot = mode === 'snapshot' || mode === 'restored' ? readFileSync(path, 'utf8') : null;
+	const lexical = mode === 'restored' ? readFileSync(postings, 'utf8') : null;
 	const query = parseQuery(
 		mode === 'empty'
 			? 'How can I learn in public? type:article year:1901'
@@ -71,15 +76,20 @@ if (!mode) {
 		before = process.cpuUsage();
 	const index = catalog();
 	if (snapshot)
-		await index.prepare({
-			get: async () => snapshot,
-			put: async () => {
-				throw Error('Snapshot missed');
-			}
-		});
+		await index.prepare(
+			{
+				get: async (key) => (key.startsWith('search-lexical:') ? lexical : snapshot),
+				put: async () => {
+					throw Error('Snapshot missed');
+				}
+			},
+			undefined,
+			!!lexical
+		);
 	const buildStart = performance.now();
 	if (mode !== 'empty') void index.engine;
 	const buildIndex = performance.now() - buildStart;
+	if (lexical && !index.restored) throw Error('Lexical snapshot missed');
 	const find = () => retrieveAssistantSources(index, query);
 	const result = JSON.stringify(await find());
 	const cpu = process.cpuUsage(before),

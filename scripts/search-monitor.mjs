@@ -18,9 +18,9 @@ export function probeOrder(queries, slot = Math.floor(Date.now() / 1_800_000)) {
 export function probeTimings(headers) {
 	const values = {};
 	const state = headers.get('x-search-index');
-	if (['built', 'reused', 'unused'].includes(state)) values.index_state = state;
+	if (['built', 'restored', 'reused', 'unused'].includes(state)) values.index_state = state;
 	for (const part of (headers.get('server-timing') ?? '').split(',')) {
-		const match = /^(catalog|search);dur=(\d+(?:\.\d+)?)$/.exec(part.trim());
+		const match = /^(catalog|search|index);dur=(\d+(?:\.\d+)?)$/.exec(part.trim());
 		if (match && Number(match[2]) <= 60000) values[match[1] + '_ms'] = Number(match[2]);
 	}
 	return values;
@@ -101,6 +101,7 @@ export async function monitor({ base = 'https://swyx.io', rounds = 2, report = f
 			event.properties.index_state = row.index_state;
 			event.properties.catalog_ms = row.catalog_ms;
 			event.properties.search_ms = row.search_ms;
+			event.properties.index_ms = row.index_ms;
 			event.properties.sample_kind = 'api';
 			event.timestamp = new Date().toISOString();
 			batch.push(event);

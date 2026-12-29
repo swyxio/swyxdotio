@@ -17,7 +17,24 @@ export function measureSearch(
 	const name = publicSearchName(query);
 	let first: number | undefined;
 	let sent = false;
+	let opened: number | undefined;
+	let dispatched: number | undefined;
+	let headers: number | undefined;
+	let received: number | undefined;
+
 	return {
+		opened(ms?: number) {
+			opened = ms;
+		},
+		dispatch() {
+			dispatched = performance.now();
+		},
+		headers() {
+			headers = performance.now();
+		},
+		downloaded() {
+			received = performance.now();
+		},
 		visible() {
 			first ??= performance.now() - start;
 		},
@@ -25,13 +42,28 @@ export function measureSearch(
 			status: 'ok' | 'empty' | 'error' | 'early',
 			count: number,
 			cache?: string,
-			mode?: string
+			mode?: string,
+			timing?: { loadMs?: number; searchMs?: number; indexMs?: number; indexState?: string }
 		) {
 			if (sent || (status === 'early' && first === undefined)) return;
 			sent = true;
-			const duration = performance.now() - start;
+			const completed = performance.now();
+			const duration = completed - start;
+			const phases = {
+				open_ms: opened,
+				dispatch_ms: dispatched !== undefined ? dispatched - start : undefined,
+				ttfb_ms:
+					headers !== undefined && dispatched !== undefined ? headers - dispatched : undefined,
+				download_ms:
+					received !== undefined && headers !== undefined ? received - headers : undefined,
+				render_ms: received !== undefined ? completed - received : undefined,
+				catalog_ms: timing?.loadMs,
+				search_ms: timing?.searchMs,
+				index_ms: timing?.indexMs,
+				index_state: timing?.indexState
+			};
 			// Keep analytics off the render and navigation paths, including Enter on a title match.
-			send({ name, surface, status, duration, first, count, cache, mode });
+			send({ name, surface, status, duration, first, count, cache, mode, phases });
 		}
 	};
 }

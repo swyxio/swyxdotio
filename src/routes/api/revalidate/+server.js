@@ -102,7 +102,8 @@ export async function POST({ request, platform, fetch }) {
 	const previousSlug = derivePreviousSlug(payload);
 	const refresh = () =>
 		refreshContentManifest(fetch, platform?.env?.CONTENT_MANIFEST, {
-			requireManifestWrite: true
+			requireManifestWrite: true,
+			context: platform?.context
 		});
 	let refreshedBlogposts;
 	try {

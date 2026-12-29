@@ -67,7 +67,8 @@
 			data.unavailable ? 'error' : data.total ? 'ok' : 'empty',
 			data.total,
 			data.timing?.cache,
-			data.mode
+			data.mode,
+			data.timing
 		);
 	});
 	let navigationDraft: string | null = null;

@@ -2,11 +2,18 @@ import { searchWords, identifiers, searchTerms, releaseRank } from '../search-te
 import { readQuery } from '../search-filters.ts';
 import { lexicalHits, constraints, applyFilters } from './search-matching.ts';
 import { create, insert } from '@orama/orama';
-import { passageIndex } from './search-index.ts';
+import { passageIndex, savePostings, restorePostings } from './search-index.ts';
 import { publicContentUrl } from '../sitemap.js';
 import { COMMON_DESTINATIONS, exactDestination, normalizeSearch } from '../site-search.js';
 import { extractContentDescription } from '../content-description.js';
-import { compileBodies, loadBodies } from './search-snapshot.js';
+import {
+	compileBodies,
+	loadBodies,
+	bodyKey,
+	lexicalKey,
+	readLexical,
+	writeLexical
+} from './search-snapshot.js';
 import { createIdeasSearchSnippet } from '../ideas-search-snippet.js';
 /** @typedef {import('../site-search.js').SearchResult} SearchResult */
 /** @param {Record<string,any>[]} items */
@@ -195,6 +202,31 @@ function lazyIndex(records, articles) {
 	let engine;
 	/** @type {Promise<void>|undefined} */
 	let loading;
+	/** @type {Promise<void>|undefined} */
+	let fetching;
+	/** @type {string|undefined} */
+	let snapshot;
+	let restored = false;
+	/** @type {string|undefined} */
+	let fingerprint;
+	const bodiesKey = () => (fingerprint ??= bodyKey(articles));
+	function getEngine() {
+		if (engine) return engine;
+		const { passages } = getBody();
+		if (snapshot) {
+			try {
+				const candidate = buildEngine([]);
+				restorePostings(candidate, snapshot, passages.length);
+				restored = true;
+				return (engine = candidate);
+			} catch {
+				// Never use a partially restored index.
+			} finally {
+				snapshot = undefined;
+			}
+		}
+		return (engine = buildEngine(passages));
+	}
 	/** @param {ReturnType<typeof compileBodies>} [prebuilt] */
 	function getBody(prebuilt) {
 		if (!body) {
@@ -204,13 +236,33 @@ function lazyIndex(records, articles) {
 	}
 	return {
 		records,
-		/** @param {Parameters<typeof loadBodies>[1]} store @param {Parameters<typeof loadBodies>[2]} [context] */
-		async prepare(store, context) {
-			if (body) return;
-			loading ??= loadBodies(articles, store, context).then((rows) => {
+		/** @param {Parameters<typeof loadBodies>[1]} store @param {Parameters<typeof loadBodies>[2]} [context]
+		 * @param {boolean} [lexical] */
+		async prepare(store, context, lexical = false) {
+			if (body && (!lexical || engine || fetching)) return lexical ? fetching : undefined;
+			const key = bodiesKey();
+			loading ??= loadBodies(articles, store, context, key).then((rows) => {
 				getBody(rows);
 			});
-			await loading;
+			if (lexical && !engine) {
+				// Independent KV reads. Never serialize the index fetch behind passage I/O.
+				fetching ??= readLexical(store, lexicalKey(key, records)).then((data) => {
+					if (!engine) snapshot = data;
+				});
+			}
+			await Promise.all([loading, lexical && fetching]);
+		},
+		/** @param {Parameters<typeof loadBodies>[1]} store */
+		async publish(store) {
+			await this.prepare(store);
+			const key = lexicalKey(bodiesKey(), records);
+			const data = JSON.stringify(savePostings(getEngine().data.index));
+			await writeLexical(store, key, data);
+			return {
+				key,
+				passages: getBody().passages.length,
+				bytes: new TextEncoder().encode(data).length
+			};
 		},
 		get passages() {
 			return getBody().passages;
@@ -218,11 +270,14 @@ function lazyIndex(records, articles) {
 		get byRecord() {
 			return getBody().byRecord;
 		},
+		get restored() {
+			return restored;
+		},
 		get engineReady() {
 			return !!engine;
 		},
 		get engine() {
-			return (engine ??= buildEngine(getBody().passages));
+			return getEngine();
 		}
 	};
 }

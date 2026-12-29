@@ -237,18 +237,29 @@ async function fetchContentFromGithub(providedFetch) {
 /**
  * @param {typeof globalThis.fetch | undefined} providedFetch
  * @param {import('./content-manifest').ContentManifestStore | undefined} contentManifest
- * @param {{ requireManifestWrite?: boolean }} [options]
+ * @param {{ requireManifestWrite?: boolean, context?: { waitUntil(promise:Promise<unknown>):void } }} [options]
  * @returns {Promise<import('./types').ContentItem[]>}
  */
 export async function refreshContentManifest(
 	providedFetch,
 	contentManifest,
-	{ requireManifestWrite = false } = {}
+	{ requireManifestWrite = false, context } = {}
 ) {
 	const refreshedBlogposts = await fetchContentFromGithub(providedFetch);
 	allBlogposts = refreshedBlogposts;
 	try {
 		const persisted = await writeContentManifest(contentManifest, refreshedBlogposts);
+		if (persisted && contentManifest && context) {
+			// Both webhook attempts and the daily refresh use this exact publication.
+			// A failed optimization cannot delay publication or roll it back.
+			context.waitUntil(
+				import('./server/search-publish.js')
+					.then(({ publishSearchIndex }) => publishSearchIndex(refreshedBlogposts, contentManifest))
+					.catch((err) =>
+						console.warn('Search prebuild unavailable', { errorName: errorName(err) })
+					)
+			);
+		}
 		if (requireManifestWrite && !persisted) {
 			throw new Error('CONTENT_MANIFEST KV binding not configured');
 		}
@@ -272,7 +283,7 @@ export async function listContent(providedFetch, contentManifest, { context, onM
 		allBlogposts = persistedManifest.blogposts;
 		if (context?.waitUntil && isContentManifestStale(persistedManifest)) {
 			if (!backgroundRefresh) {
-				backgroundRefresh = refreshContentManifest(providedFetch, contentManifest)
+				backgroundRefresh = refreshContentManifest(providedFetch, contentManifest, { context })
 					.catch((err) => {
 						console.error('Background content manifest refresh failed', {
 							errorName: errorName(err)
@@ -288,7 +299,7 @@ export async function listContent(providedFetch, contentManifest, { context, onM
 		return persistedManifest.blogposts;
 	}
 	try {
-		return await refreshContentManifest(providedFetch, contentManifest);
+		return await refreshContentManifest(providedFetch, contentManifest, { context });
 	} catch (err) {
 		if (allBlogposts.length > 0) {
 			console.error('GitHub content refresh failed; serving stale cache', {
