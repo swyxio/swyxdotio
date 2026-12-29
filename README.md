@@ -477,6 +477,10 @@ After deployment:
   and one uncached control. These are public examples, not a historical popularity chart.
   It checks status, top articles (including Writing → shorter), a body-only match, result
   types, a 900 ms repeat p95 and a 3 s single-request ceiling. Errors exit nonzero.
+  Both monitors rotate the first query every 30 minutes and keep the order fixed across
+  repeats. Filter API probes by `probe_position` and `index_state` (built, reused or unused).
+  A cache miss can reuse a warm index. Compare client duration with `catalog_ms` and
+  `search_ms` separately. The Worker clock can stand still during synchronous work.
 - `npm run search:dialog` uses Playwright Chromium to measure input to first visible link
   and to the completed list. It checks the first target and budgets 1 s and 1.5 s at p95.
   Override the Chromium executable with `CHROMIUM_PATH` when needed.
@@ -503,7 +507,8 @@ After deployment:
   of reader counts. Review repeated lookups before adding a public case to the benchmark.
 - `npm run search:bench` compares parsing public Markdown, restoring prebuilt passages, and
   filtering out all writing in five fresh Node processes per variant. It checks the answer
-  sources match and reports medians. KV is simulated in memory, so timings exclude network I/O.
+  sources match and reports medians. `buildIndex` isolates the lazy keyword index within
+  the cold total. KV is simulated in memory, so timings exclude network I/O.
   The evaluation and benchmark replay six paraphrases from `tests/fixtures/search-paraphrases.json` and report
   the target rank for keywords, BGE candidates, hybrid retrieval and recorded Gemma rewrites. The fixture
   stores up to 100 BGE matches per question by passage digest. Refresh those scores after a model change.

@@ -146,6 +146,13 @@ async function refresh(env) {
 		});
 	await loading;
 }
+/** Read the public snapshot alongside catalog I/O. The regular lookup shares
+ * refresh()'s in-flight read and still owns the query, budget and deadline.
+ * @param {App.Platform|undefined} platform */
+export function preloadSearchVectors(platform) {
+	const env = platform?.env;
+	if (env?.AI && env.READ_COUNTERS) void refresh(env).catch(() => {});
+}
 /** Populate one bounded batch, off the request path. Hashes prevent old bodies
  * from entering a new public catalog; only vectors (no article/query text) persist.
  * @param {Catalog} catalog @param {Environment} env

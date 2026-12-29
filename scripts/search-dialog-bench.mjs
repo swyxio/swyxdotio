@@ -1,7 +1,7 @@
 import { chromium } from '@playwright/test';
 import { caseName, searchCases } from '../src/lib/search-cases.js';
 import { captureSearchBatch, searchEvent } from '../src/lib/search-metrics.js';
-import { percentiles } from './search-monitor.mjs';
+import { percentiles, probeOrder } from './search-monitor.mjs';
 
 // Replay the same six lookups per fresh dialog, measuring selectable and enriched
 // results separately. No cookies, third-party analytics or persistent browser profile.
@@ -11,6 +11,7 @@ if (report && base !== 'https://swyx.io') throw new Error('Only report productio
 const rounds = Number(process.env.SEARCH_ROUNDS || 5);
 if (!Number.isInteger(rounds) || rounds < 1 || rounds > 10) throw new Error('Use 1–10 rounds');
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
+const order = probeOrder([0, 1, 4, 2, 8, 7].map((i) => searchCases[i]));
 const rows = [];
 const batch = [];
 try {
@@ -24,20 +25,13 @@ try {
 		});
 		await page.goto(base + '/', { waitUntil: 'load', timeout: 60000 });
 		await page.waitForTimeout(500);
-		for (const query of [
-			searchCases[0],
-			searchCases[1],
-			searchCases[4],
-			searchCases[2],
-			searchCases[8],
-			searchCases[7]
-		]) {
+		for (const [offset, query] of order.entries()) {
 			await page.keyboard.press('Control+k');
 			const input = page.locator('#site-search');
 			await input.waitFor({ timeout: 10000 });
 			const name = caseName(query);
 			const start = performance.now();
-			const row = { name, round, status: 'error' };
+			const row = { name, round, position: offset + 1, status: 'error' };
 			try {
 				await input.fill(name + (query.type ? ' ' : ''));
 				const first = page.locator('#site-search-options a').first();
@@ -67,6 +61,8 @@ try {
 				duration: row.done,
 				first: row.first
 			});
+			event.properties.round = round;
+			event.properties.probe_position = row.position;
 			event.properties.sample_kind = 'chromium';
 			event.timestamp = new Date().toISOString();
 			batch.push(event);

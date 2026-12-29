@@ -8,6 +8,24 @@ import { captureSearchBatch, searchEvent } from '../src/lib/search-metrics.js';
 // Include an uncached control so an index failure can't hide behind popular results.
 export const probes = [...searchCases.slice(0, 10), { q: 'make it shorter', target: '/shorter' }];
 
+// Vary which lookup goes first every half hour, keeping the same order for repeats.
+export function probeOrder(queries, slot = Math.floor(Date.now() / 1_800_000)) {
+	const shift = slot % queries.length;
+	return [...queries.slice(shift), ...queries.slice(0, shift)];
+}
+
+// Allow only known phases and bounded durations into synthetic metrics.
+export function probeTimings(headers) {
+	const values = {};
+	const state = headers.get('x-search-index');
+	if (['built', 'reused', 'unused'].includes(state)) values.index_state = state;
+	for (const part of (headers.get('server-timing') ?? '').split(',')) {
+		const match = /^(catalog|search);dur=(\d+(?:\.\d+)?)$/.exec(part.trim());
+		if (match && Number(match[2]) <= 60000) values[match[1] + '_ms'] = Number(match[2]);
+	}
+	return values;
+}
+
 export function percentiles(values) {
 	const sorted = values.slice().sort((a, b) => a - b);
 	const at = (p) => sorted[Math.ceil(sorted.length * p) - 1];
@@ -38,6 +56,7 @@ async function timeQuery(item, round, base) {
 			row.count = data.total || 0;
 			row.cache = response.headers.get('x-search-cache') || 'none';
 			row.mode = data.mode;
+			Object.assign(row, probeTimings(response.headers));
 		}
 	} catch (error) {
 		row.reason = error.name;
@@ -63,9 +82,11 @@ export async function monitor({ base = 'https://swyx.io', rounds = 2, report = f
 	if (!Number.isInteger(rounds) || rounds < 2 || rounds > 10) throw new Error('Use 2–10 rounds');
 	const rows = [];
 	const batch = [];
+	const order = probeOrder(probes);
 	for (let i = 0; i < rounds; i++) {
-		for (const item of probes) {
+		for (const [offset, item] of order.entries()) {
 			const row = await timeQuery(item, i, base);
+			row.position = offset + 1;
 			rows.push(row);
 			const event = searchEvent(item, {
 				surface: 'probe',
@@ -76,6 +97,10 @@ export async function monitor({ base = 'https://swyx.io', rounds = 2, report = f
 				mode: row.mode
 			});
 			event.properties.round = i;
+			event.properties.probe_position = row.position;
+			event.properties.index_state = row.index_state;
+			event.properties.catalog_ms = row.catalog_ms;
+			event.properties.search_ms = row.search_ms;
 			event.properties.sample_kind = 'api';
 			event.timestamp = new Date().toISOString();
 			batch.push(event);

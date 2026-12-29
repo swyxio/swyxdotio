@@ -1,7 +1,11 @@
 import { hasEligibleWriting } from './search-retrieval.ts';
 import { resultKey, cachedSearch } from './search-cache.js';
 import { dev } from '$app/environment';
-import { semanticMatches, scheduleEmbeddingWarmup } from './search-embeddings.js';
+import {
+	preloadSearchVectors,
+	semanticMatches,
+	scheduleEmbeddingWarmup
+} from './search-embeddings.js';
 import redirectSource from '../../../_redirects?raw';
 import { listAllContent } from '../list-all-content.js';
 import {
@@ -55,17 +59,24 @@ export async function loadSiteSearch(fetch, platform, params, generation) {
 	const env = platform?.env;
 	const key = resultKey(params, generation, env?.CF_VERSION_METADATA?.id);
 	let indexed = started;
+	/** @type {'unused'|'built'|'reused'} */
+	let indexState = 'unused';
 	const { result, cache } = await cachedSearch(
 		env?.CONTENT_MANIFEST,
 		key,
 		platform?.context,
 		params,
 		async (page, complete) => {
+			// Start only after a result-cache miss. Never send the query or run AI speculatively.
+			if (!dev && page.terms.text) preloadSearchVectors(platform);
 			const catalog = await loadSearchCatalog(fetch, platform, page.terms, generation);
 			indexed = performance.now();
 			// Let vector I/O run while the first lexical query builds the lazy index.
 			const semantic = semanticMatches(catalog, dev ? undefined : platform, page.terms.text);
-			if (page.terms.text) void catalog.engine;
+			if (page.terms.text) {
+				indexState = catalog.engineReady ? 'reused' : 'built';
+				void catalog.engine;
+			}
 			// Public canonical searches rank once. The cache returns just the requested slice.
 			const range = complete ? { ...page, limit: catalog.records.length } : page;
 			const results = searchCatalog(catalog, range, await semantic);
@@ -79,6 +90,7 @@ export async function loadSiteSearch(fetch, platform, params, generation) {
 		...result,
 		timing: {
 			cache,
+			indexState,
 			loadMs: Math.round((indexed - started) * 100) / 100,
 			searchMs: Math.round((performance.now() - indexed) * 100) / 100
 		}

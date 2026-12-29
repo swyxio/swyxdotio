@@ -23,6 +23,7 @@ export async function GET({ url, fetch, platform, locals }) {
 			headers: {
 				'Cache-Control': 'no-store',
 				'X-Search-Cache': result.timing.cache,
+				'X-Search-Index': result.timing.indexState,
 				'Server-Timing': `catalog;dur=${result.timing.loadMs}, search;dur=${result.timing.searchMs}`
 			}
 		});

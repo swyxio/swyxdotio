@@ -2,6 +2,7 @@ import { searchWords, identifiers, searchTerms, releaseRank } from '../search-te
 import { readQuery } from '../search-filters.ts';
 import { lexicalHits, constraints, applyFilters } from './search-matching.ts';
 import { create, insert } from '@orama/orama';
+import { passageIndex } from './search-index.ts';
 import { publicContentUrl } from '../sitemap.js';
 import { COMMON_DESTINATIONS, exactDestination, normalizeSearch } from '../site-search.js';
 import { extractContentDescription } from '../content-description.js';
@@ -141,6 +142,7 @@ function buildEngine(passages) {
 			path: 'string'
 		},
 		components: {
+			index: passageIndex(),
 			tokenizer: {
 				language: 'english',
 				// Match Orama's default deduplication while preserving Unicode words.
@@ -215,6 +217,9 @@ function lazyIndex(records, articles) {
 		},
 		get byRecord() {
 			return getBody().byRecord;
+		},
+		get engineReady() {
+			return !!engine;
 		},
 		get engine() {
 			return (engine ??= buildEngine(getBody().passages));
