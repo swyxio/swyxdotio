@@ -103,6 +103,8 @@
 			bind:ownerToken
 			allowSidebar={!immersiveTool}
 			presence={chatPresence}
+			onGreet={(id) => livePresence?.greet(id) ?? false}
+			onOffice={(open) => livePresence?.setOffice(open)}
 			onPresencePreferences={(next) => livePresence?.setPreferences(next)}
 			onPresenceVisibility={(hidden) => livePresence?.setHidden(hidden)}
 			onPresenceReaction={(reaction) => livePresence?.react(reaction)}
@@ -137,6 +139,8 @@
 						{ownerToken}
 						admissionRate={presenceAdmissionRate}
 						on:change={(event) => (presence = event.detail)}
+						on:meet={(event) => liveChat?.meet(event.detail.id, event.detail.spot)}
+						on:invite={(event) => liveChat?.invite(event.detail)}
 						on:chatNotice={(event) => liveChat?.noteMessage(event.detail)}
 					/>
 				{/key}

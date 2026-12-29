@@ -118,6 +118,16 @@ export function parsePresenceClientFrame(raw) {
 		};
 	}
 
+	if (
+		frame[1] === 'h' &&
+		frame.length === 3 &&
+		typeof frame[2] === 'string' &&
+		/^[a-f0-9]{8}$/.test(frame[2])
+	)
+		return { type: 'hello', target: frame[2] };
+	if (frame[1] === 'a' && frame.length === 3 && typeof frame[2] === 'boolean')
+		return { type: 'office', open: frame[2] };
+
 	if (frame[1] === 'r') {
 		if (frame.length !== 3 || !PRESENCE_REACTIONS.includes(frame[2])) return null;
 		return { type: 'reaction', reaction: frame[2] };

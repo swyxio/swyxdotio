@@ -54,7 +54,7 @@ export const QUIET_PRESENCE = { cursors: false, sharing: false, positions: false
  * @typedef {{ pageKey: string | null, hidden: boolean, preferences: PresencePreferences, ownerOnline: boolean, wave: string, admitted: boolean, connected: boolean,
  * stopped: boolean, pages: { key: string, path: string | null, title: string, count: number,
  * readers: { id: string, nick: string, canFollow: boolean }[] }[],
- * otherCount: number }} PresenceSummary
+ * otherCount: number, previewKey?: string, officeOpen?: boolean, hosting?: boolean, verified?: boolean }} PresenceSummary
  */
 /**
  * @typedef {{ type: 'welcome', selfId: string, peers: PresencePeer[] }
@@ -67,6 +67,11 @@ export const QUIET_PRESENCE = { cursors: false, sharing: false, positions: false
  * | { type: 'sitePage', key: string, count: number, title: string }
  * | { type: 'siteReader', id: string, key: string, nick: string }
  * | { type: 'siteReaderLeave', id: string }
+ * | { type: 'social', key: string }
+ * | { type: 'office', id: string, until: number }
+ * | { type: 'hello', id: string }
+ * | { type: 'preview', id: string, nick: string, text: string }
+ * | { type: 'retract', id: string }
  * | { type: 'chatNotice', id: string }
  * | { type: 'siteSnapshotComplete' }} PresenceFrame
  */
@@ -184,13 +189,27 @@ function parsePeer(values, now) {
 export function parsePresenceFrame(input, now = Date.now()) {
 	if (!Array.isArray(input) || input[0] !== 1 || typeof input[1] !== 'string') return null;
 	const type = input[1];
-	if (
-		type === 'z' &&
-		input.length === 3 &&
-		typeof input[2] === 'string' &&
-		/^[a-f0-9-]{36}$/.test(input[2])
-	)
-		return { type: 'chatNotice', id: input[2] };
+	const [, , id, value, excerpt] = input;
+	if (typeof id === 'string' && /^[a-f0-9]{8}$/.test(id)) {
+		if (type === 'h' && input.length === 3) return { type: 'hello', id };
+		if (type === 'a' && input.length === 4 && Number.isSafeInteger(value) && value >= 0)
+			return { type: 'office', id, until: value };
+	}
+	if (typeof id === 'string' && /^[a-f0-9-]{36}$/.test(id)) {
+		if (input.length === 3) {
+			if (type === 'i') return { type: 'social', key: id };
+			if (type === 'z') return { type: 'chatNotice', id };
+			if (type === 'x') return { type: 'retract', id };
+		}
+		if (
+			type === 'v' &&
+			input.length === 5 &&
+			typeof excerpt === 'string' &&
+			excerpt.length <= 200 &&
+			(value === OWNER_NICK || normalizeGuestNick(value))
+		)
+			return { type: 'preview', id, nick: value, text: excerpt };
+	}
 	if (type === 'u' && (input.length === 5 || input.length === 6)) {
 		const [, , id, key, value] = input;
 		const owner = input.length === 6 && input[5] === true && value === OWNER_NICK;

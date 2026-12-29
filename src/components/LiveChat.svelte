@@ -10,6 +10,67 @@
 		isReservedChatNick,
 		normalizeGuestNick
 	} from '$lib/chat-nick';
+	import ChatInvites from './ChatInvites.svelte';
+	import { pageStarters, starters } from '$lib/chat-starters';
+	import { replyAlerts } from '$lib/chat-alerts';
+	/** @type {(id:string)=>boolean} */
+	export let onGreet = () => false;
+	/** @type {(open:boolean)=>void} */
+	export let onOffice = () => {};
+	/** @type {ChatInvites | undefined} */
+	let invitations;
+	/** @param {string} id @param {string} spot */
+	export function meet(id, spot) {
+		invitations?.meet(id, spot);
+	}
+	/** @param {import('$lib/presence-client').PresenceFrame} frame */
+	export function invite(frame) {
+		if (frame.type === 'preview') noteMessage(frame.id);
+		invitations?.invite(frame);
+	}
+	const alerts = replyAlerts();
+	let offerAlerts = false;
+	let alertsOn = false;
+	let canAlert = false;
+	let invitesOn = true;
+	const invitesKey = 'swyx:chat:invitations:v1';
+	function toggleInvites() {
+		invitesOn = !invitesOn;
+		try {
+			localStorage.setItem(invitesKey, invitesOn ? 'on' : 'off');
+		} catch {
+			/* Session only. */
+		}
+	}
+	async function enableAlerts() {
+		offerAlerts = false;
+		alertsOn = await alerts.enable();
+		canAlert = alerts.available();
+		notice = alertsOn
+			? 'Reply alerts on while this tab is open.'
+			: 'Reply alerts unavailable. Check browser permissions.';
+	}
+	function chatUnattended() {
+		return collapsed || showReaders || document.hidden || !document.hasFocus();
+	}
+	function watchReplies() {
+		return alertsOn && alerts.watching;
+	}
+	function disableAlerts() {
+		alertsOn = false;
+		alerts.disable();
+		if (collapsed) disconnect();
+	}
+	/** @param {string} name @param {string} parent */
+	async function compose(name, parent) {
+		if (!draft && !pending && !replyTo) {
+			replyTo = parent;
+			if (name) draft = '@' + name + ' ';
+		}
+		if (collapsed) await openChat();
+		else if (showReaders) await toggleReaders();
+		composer?.focus({ preventScroll: true });
+	}
 
 	/** @type {boolean} */
 	export let collapsed = true;
@@ -118,11 +179,10 @@
 		socket.send(JSON.stringify({ type: action, requestId, id: message.id, ownerToken }));
 	}
 
-	const quickMessages = [
-		{ label: '👋 intro', text: "hey everyone, i'm from ___ 👋" },
-		{ label: '💬 a/s/l', text: 'a/s/l? mine is ___ / ___ / ___' },
-		{ label: '👀 whack', text: 'this is whack. ___' }
-	];
+	let quickMessages = starters('', '');
+	$: promptPage = presence.pageKey;
+	$: if (ready && !collapsed && !showReaders && !draft && promptPage !== undefined)
+		quickMessages = pageStarters();
 	let reconnectAttempt = 0;
 	let reconnectTimer = 0;
 	let expiryTimer = 0;
@@ -153,7 +213,9 @@
 	$: launcherStatus = presence.hidden
 		? 'Readers hidden'
 		: presence.connected
-			? `${presence.otherCount} ${presence.otherCount === 1 ? 'reader' : 'readers'}`
+			? hereCount
+				? hereCount + (hereCount === 1 ? ' reader here' : ' readers here')
+				: `${presence.otherCount} ${presence.otherCount === 1 ? 'reader' : 'readers'}`
 			: 'Live readers';
 	const retentionMs = 48 * 60 * 60 * 1000;
 	const geometryKey = 'swyx:chat:geometry:v1';
@@ -423,6 +485,10 @@
 			void scrollLatest();
 		} else if (frame.type === 'message' && isMessage(frame.message)) {
 			if (!messages.some((message) => message.id === frame.message.id)) {
+				if (alertsOn && frame.message.replyTo && chatUnattended())
+					alerts.notify(frame.message.replyTo, () => {
+						void openChat();
+					});
 				noteMessage(frame.message.id);
 				messages = [...messages, frame.message].slice(-150);
 				expireMessages();
@@ -432,6 +498,7 @@
 			messages = messages.filter((message) => message.id !== frame.id);
 		} else if (frame.type === 'ack' && pending && frame.requestId === pending.requestId) {
 			if (pending.text !== null) {
+				if (typeof frame.id === 'string' && alerts.acknowledge(frame.id)) offerAlerts = true;
 				replyTo = '';
 				if (draft.trim() === pending.text) draft = '';
 			}
@@ -482,7 +549,7 @@
 	}
 
 	function connect() {
-		if (destroyed || collapsed || socket) return;
+		if (destroyed || (collapsed && !watchReplies()) || socket) return;
 		status = reconnectAttempt ? 'Reconnecting' : 'Connecting';
 		const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
 		const next = new WebSocket(`${protocol}//${location.host}/api/chat`);
@@ -501,7 +568,7 @@
 				pending = null;
 				error = 'Your message may not have sent. Check recent messages before trying again.';
 			}
-			if (destroyed || collapsed || reconnectAttempt >= 8) return;
+			if (destroyed || (collapsed && !watchReplies()) || reconnectAttempt >= 8) return;
 			const delay = Math.min(30_000, 1_000 * 2 ** reconnectAttempt++);
 			reconnectTimer = window.setTimeout(connect, delay);
 		});
@@ -532,7 +599,7 @@
 		collapsed = true;
 		showReaders = false;
 		if (remember && !openedFromSettings) saveChatChoice();
-		disconnect();
+		if (!watchReplies()) disconnect();
 		await tick();
 		(openedFromSettings ? settingsButton : launcher)?.focus({ preventScroll: true });
 	}
@@ -601,6 +668,9 @@
 				requestId,
 				...identity,
 				text,
+				...(text && presence.previewKey && !presence.hidden
+					? { previewKey: presence.previewKey }
+					: {}),
 				...(text && replyTo ? { replyTo } : {})
 			})
 		);
@@ -723,6 +793,13 @@
 	}
 
 	onMount(() => {
+		canAlert = alerts.available();
+		alertsOn = alerts.load();
+		try {
+			invitesOn = localStorage.getItem(invitesKey) !== 'off';
+		} catch {
+			/* Browser storage disabled. */
+		}
 		wideLayout = matchMedia('(min-width: 1500px)').matches;
 		collapsed = true;
 		preferredGeometry = loadGeometry(wideLayout);
@@ -768,6 +845,7 @@
 			window.clearInterval(ageTimer);
 			destroyed = true;
 			disconnect();
+			alerts.close();
 			window.clearTimeout(expiryTimer);
 			document.removeEventListener('visibilitychange', onVisibility);
 			window.removeEventListener('resize', syncViewport);
@@ -781,6 +859,14 @@
 <svelte:window on:pointerdown={closeInfoOutside} />
 
 {#if ready}
+	<ChatInvites
+		bind:this={invitations}
+		{presence}
+		{collapsed}
+		enabled={invitesOn}
+		greet={onGreet}
+		{compose}
+	/>
 	<div class="chat-launcher">
 		<button
 			type="button"
@@ -802,13 +888,28 @@
 		<button
 			type="button"
 			bind:this={launcher}
-			aria-label={collapsed || showReaders ? 'Open swyx.irc chat' : 'Close swyx.irc chat'}
+			aria-label={collapsed && presence.officeOpen && !ownerToken
+				? 'Ask swyx in public chat'
+				: collapsed || showReaders
+					? 'Open swyx.irc chat'
+					: 'Close swyx.irc chat'}
 			aria-describedby="chat-reader-summary"
 			aria-expanded={!collapsed && !showReaders}
 			aria-controls="live-chat"
-			on:click={() => (collapsed ? openChat() : showReaders ? toggleReaders() : closeChat())}
+			title={presence.officeOpen
+				? 'swyx is taking questions in public chat'
+				: 'Public chat across swyx.io'}
+			on:click={() =>
+				collapsed && presence.officeOpen && !ownerToken
+					? compose(OWNER_NICK, '')
+					: collapsed
+						? openChat()
+						: showReaders
+							? toggleReaders()
+							: closeChat()}
 		>
-			Chat{#if unread}<span class="unread-badge" aria-hidden="true"
+			{#if presence.officeOpen && !ownerToken && collapsed}Ask swyx{:else if presence.hosting && collapsed}Hosting{:else if collapsed && hereCount && invitesOn && !unread}Say
+				hi{:else}Chat{/if}{#if unread}<span class="unread-badge" aria-hidden="true"
 					>{unread > 99 ? '99+' : unread}</span
 				>{/if}
 		</button>
@@ -874,11 +975,33 @@
 					>
 				{/if}
 				<details class="chat-notice" bind:this={infoMenu}>
-					<summary aria-label="Chat information" title="Chat information">⋯</summary>
+					<summary aria-label="Chat information" title="Chat information and reply alerts"
+						>⋯</summary
+					>
 					<div class="chat-notice-menu">
+						{#if presence.verified && ownerToken && presence.previewKey}
+							<button type="button" on:click={() => onOffice(!presence.hosting)}
+								>{presence.hosting ? 'End office hours' : 'Start office hours · 30 min'}</button
+							>
+						{/if}
+						{#if canAlert}
+							<label
+								><input
+									type="checkbox"
+									checked={alertsOn}
+									on:change={(event) => {
+										event.currentTarget.checked = alertsOn;
+										if (alertsOn) disableAlerts();
+										else void enableAlerts();
+									}}
+								/> Direct reply alerts while this tab is open</label
+							>
+						{/if}
+
 						<p>
-							Public chat. Gold marks the site owner. Other nicknames are unverified and visible
-							with your page. Messages disappear after 48 hours. Backups may persist up to 30 days.
+							Public sitewide chat. Readers on this page may see a short preview. Gold marks the
+							site owner. Other nicknames are unverified and visible with your page. Messages
+							disappear after 48 hours. Backups may persist up to 30 days.
 						</p>
 						<label
 							><input type="checkbox" bind:checked={showTimestamps} /> Show exact timestamps</label
@@ -947,6 +1070,11 @@
 								>
 								<p>Shows the last shared spot along the edge of the page.</p>
 							</fieldset>
+							<label class="invite-setting"
+								><input type="checkbox" checked={invitesOn} on:change={toggleInvites} /> Show waves and
+								chat invitations</label
+							>
+
 							{#if presence.connected}
 								<p>
 									{hereCount} on this page · {Math.max(0, presence.otherCount - hereCount)} elsewhere
@@ -974,6 +1102,15 @@
 																>{:else}<span class:owner={reader.nick === OWNER_NICK}
 																	>{reader.nick}</span
 																>{/if}
+															{#if item.key === presence.pageKey && presence.previewKey}
+																<button
+																	class="meet-reader"
+																	type="button"
+																	aria-label={'Wave or say hi to ' + reader.nick}
+																	on:click={() => meet(reader.id, item.title || 'this page')}
+																	>👋</button
+																>
+															{/if}
 														{/each}
 													</div>
 												{/if}
@@ -1155,6 +1292,19 @@
 						</div>
 					</div>
 					<form class="chat-form" bind:this={form} on:submit={sendMessage}>
+						{#if offerAlerts}
+							<div class="alert-offer" role="group" aria-label="Reply notifications">
+								<span>Replies while this tab is open?</span>
+								<button type="button" on:click={enableAlerts}>Notify me</button>
+								<button
+									type="button"
+									on:click={() => {
+										offerAlerts = false;
+										composer?.focus({ preventScroll: true });
+									}}>No thanks</button
+								>
+							</div>
+						{/if}
 						<div class="nick-field">
 							<label for="chat-nick">nick</label>
 							<input
@@ -1220,7 +1370,7 @@
 								maxlength="500"
 								required
 								rows="2"
-								placeholder="Write a message…"
+								placeholder="Public chat · Write a message…"
 							></textarea></label
 						>
 						<div class="chat-actions">
@@ -1297,6 +1447,39 @@
 {/if}
 
 <style>
+	.invite-setting {
+		display: flex;
+		align-items: center;
+		gap: 0.4rem;
+		padding: 0.3rem 0;
+		cursor: pointer;
+	}
+	.meet-reader {
+		cursor: pointer;
+		min-width: 1.6rem;
+		min-height: 1.6rem;
+	}
+	.alert-offer {
+		display: flex;
+		flex-wrap: wrap;
+		column-gap: 0.6rem;
+		align-items: center;
+		grid-column: 1/-1;
+		font-size: 0.75rem;
+		color: var(--chat-muted);
+	}
+	.alert-offer button,
+	.chat-notice-menu button {
+		cursor: pointer;
+		text-decoration: underline;
+		color: #ffd166;
+		min-height: 32px;
+	}
+	.chat-notice-menu {
+		max-height: min(17rem, calc(100% - 3.5rem));
+		overflow: auto;
+	}
+
 	.chat-launcher {
 		position: fixed;
 		z-index: 61;

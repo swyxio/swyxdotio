@@ -562,3 +562,89 @@ test('viewing and sharing are separately enforced for movement, roster and snaps
 		fixture.restore();
 	}
 });
+
+test('targeted waves and excerpts require a live sender in the same room, even after hibernation', async () => {
+	const fixture = setup(),
+		ctx = new FakeContext();
+	try {
+		let room = new PresenceRoom(ctx, {});
+		const connect = async (key, flags = ['social']) =>
+			(await fixture.connect(room, key, '', '', null, flags)).socket;
+		const from = await connect('page:home');
+		const to = await connect('page:home');
+		const elsewhere = await connect('page:about');
+		const old = await connect('page:home', []);
+		const key = framesOf(from, 'i')[0][2];
+		assert.ok(!JSON.stringify([to.frames, from.deserializeAttachment()]).includes(key));
+		const wave = (target) =>
+			room.webSocketMessage(from, JSON.stringify([1, 'h', target.deserializeAttachment().id]));
+		wave(elsewhere);
+		wave(from);
+		wave(old);
+		wave(to);
+		room = new PresenceRoom(ctx, {});
+		wave(to);
+		assert.deepEqual(framesOf(to, 'h'), [[1, 'h', from.deserializeAttachment().id]]);
+		assert.equal(framesOf(elsewhere, 'h').length + framesOf(old, 'h').length, 0);
+		const id = crypto.randomUUID();
+		const preview = (data) =>
+			room.fetch(
+				new Request('https://presence.internal/chat-preview', {
+					method: 'POST',
+					body: JSON.stringify({ id, ...data })
+				})
+			);
+		const data = { key, nick: 'Alice', text: 'hi' };
+		assert.equal((await preview(data)).status, 204);
+		assert.deepEqual(framesOf(to, 'v'), [[1, 'v', id, 'Alice', 'hi']]);
+		for (const other of [old, elsewhere]) {
+			assert.equal(framesOf(other, 'v').length, 0);
+			assert.deepEqual(framesOf(other, 'z'), [[1, 'z', id]]);
+		}
+		assert.equal(framesOf(from, 'v').length, 0);
+		await preview({ deleted: true });
+		assert.deepEqual(framesOf(to, 'x'), [[1, 'x', id]]);
+		from.close(1000);
+		await preview(data);
+		assert.equal(framesOf(to, 'v').length, 1);
+		assert.equal(framesOf(to, 'z').length, 1);
+	} finally {
+		fixture.restore();
+	}
+});
+
+test('only verified office hours reach readers and disappear on expiry', async () => {
+	const { issueOwnerToken } = await import('../workers/presence/owner.js');
+	const env = { CHAT_OWNER_HANDLE: 'fixture', CHAT_OWNER_SIGNING_KEY: 'local-test' };
+	const fixture = setup(),
+		ctx = new FakeContext();
+	try {
+		const room = new PresenceRoom(ctx, env);
+		const connect = async (key) =>
+			(await fixture.connect(room, key, '', '', null, ['social'])).socket;
+		const host = await connect('page:home'),
+			guest = await connect('page:about');
+		const send = (...parts) => room.webSocketMessage(host, JSON.stringify([1, ...parts]));
+		send('a', true);
+		assert.equal(framesOf(guest, 'a').length, 0);
+		send('o', issueOwnerToken(env, 'fixture'));
+		assert.equal(framesOf(host, 'u').at(-1)[5], true);
+		send('a', true);
+		const { id, officeUntil, ownerUntil } = host.deserializeAttachment();
+		assert.ok(
+			officeUntil > Date.now() &&
+				officeUntil <= ownerUntil &&
+				officeUntil <= Date.now() + 30 * 60_000
+		);
+		assert.deepEqual(framesOf(guest, 'a'), [[1, 'a', id, officeUntil]]);
+		const late = await connect('page:about');
+		assert.deepEqual(framesOf(late, 'a'), [[1, 'a', id, officeUntil]]);
+		host.serializeAttachment({ ...host.deserializeAttachment(), officeUntil: Date.now() - 1 });
+		await room.alarm();
+		assert.deepEqual(framesOf(guest, 'a').at(-1), [1, 'a', id, 0]);
+		assert.equal(host.deserializeAttachment().owner, true);
+		await Promise.all(ctx.tasks);
+	} finally {
+		fixture.restore();
+	}
+});

@@ -95,6 +95,10 @@ function mockReaders(messages = []) {
 					}
 					return;
 				}
+				if (frame[1] === 'h') {
+					const target = readers.get(frame[2]);
+					if (target?.key === key) send(target, [1, 'h', id]);
+				}
 				if (frame[1] !== 'p') return;
 				movement++;
 				[reader.x, reader.y, reader.mode] = frame.slice(2, 5);
@@ -118,6 +122,10 @@ function mockReaders(messages = []) {
 
 	return {
 		install,
+		/** @param {unknown[]} frame */
+		signal(frame) {
+			for (const reader of readers.values()) send(reader, frame);
+		},
 		count: () => readers.size,
 		moves: () => movement,
 		options: () => query,
@@ -656,7 +664,7 @@ test('sitewide readers exclude self, link to other pages, and show same-page cur
 		await expect(page).toHaveURL(/\/learn-in-public$/);
 		await expect(chat).toHaveCount(0);
 		await expect(page.getByRole('button', { name: 'Live reader settings' })).toHaveText(
-			'1 reader',
+			'1 reader here',
 			{ timeout: 10000 }
 		);
 		await page.getByRole('button', { name: 'Live reader settings' }).click();
@@ -1101,4 +1109,57 @@ test('desktop reading markers survive pointer moves with cursors off and names s
 	} finally {
 		await bob.close();
 	}
+});
+
+test('tapping a shared reader makes a targeted wave possible and never sends the greeting draft', async ({
+	browser,
+	context,
+	page
+}) => {
+	const readers = mockReaders();
+	await readers.install(context, true);
+	await context.addInitScript(() => localStorage.setItem('swyx:chat:nick:v1', 'Eve'));
+	const other = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true });
+	try {
+		await readers.install(other, true);
+		await other.addInitScript(() => localStorage.setItem('swyx:chat:nick:v1', 'Dan'));
+		const mobile = await other.newPage();
+		await page.goto(baseUrl + '/america250');
+		await expect(page.locator('.chat-launcher')).toContainText('0 readers', { timeout: 12000 });
+		await mobile.goto(baseUrl + '/america250');
+		await expect(page.locator('.rail-marker')).toContainText('Dan', { timeout: 12000 });
+		await expect(page.locator('.invitation')).toContainText('reading with you');
+		await page.locator('.rail-marker').click();
+		await page.getByRole('button', { name: 'Wave', exact: true }).click();
+		await expect(mobile.locator('.invitation')).toContainText('Eve waved at you');
+		await mobile.getByRole('button', { name: 'Wave back' }).tap();
+		await mobile.locator('.invitation .options button').nth(1).tap();
+		await expect(mobile.locator('.chat-form textarea')).toHaveValue('@Eve ');
+		await expect(mobile.locator('.chat-log .chat-nick')).toHaveCount(0);
+	} finally {
+		await other.close();
+	}
+});
+
+test('previews can be retracted and reply actions only prepare a public draft', async ({
+	page,
+	context
+}) => {
+	const id = crypto.randomUUID();
+	const reader = mockReaders([{ id, nick: 'Ada', text: 'Which section?', createdAt: Date.now() }]);
+	await reader.install(context);
+	await page.goto(baseUrl + '/america250');
+	await expect(page.locator('.chat-launcher')).toContainText('0 readers', { timeout: 12000 });
+	reader.signal([1, 'v', id, 'Ada', 'Which section?']);
+	await expect(page.locator('.invitation')).toContainText('Which section?');
+	await expect(page.locator('.chat')).toHaveCount(0);
+	reader.signal([1, 'x', id]);
+	await expect(page.locator('.invitation')).toHaveCount(0);
+	await page.reload();
+	await expect(page.locator('.chat-launcher')).toContainText('0 readers', { timeout: 12000 });
+	reader.signal([1, 'v', id, 'Ada', 'Which section?']);
+	await page.getByRole('button', { name: 'Reply in chat' }).click();
+	await expect(page.locator('.reply-draft')).toContainText('Which section?');
+	await expect(page.locator('.chat-form textarea')).toHaveValue('');
+	await expect(page.locator('.chat-form textarea')).toBeFocused();
 });

@@ -53,6 +53,12 @@ export function parseChatMessage(raw) {
 		if (text && hasPromptBlank(text))
 			return { error: 'Fill in the blanks before sending.', requestId };
 		const reply = {};
+		if (
+			!identify &&
+			typeof frame.previewKey === 'string' &&
+			/^[a-f0-9-]{36}$/.test(frame.previewKey)
+		)
+			reply.previewKey = frame.previewKey;
 		if (!identify && frame.replyTo !== undefined) {
 			if (typeof frame.replyTo !== 'string' || !REQUEST_ID.test(frame.replyTo)) return invalid;
 			reply.replyTo = frame.replyTo;
@@ -233,6 +239,7 @@ export class ChatRoom {
 				}
 				if (input.action === 'delete') {
 					this.ctx.storage.sql.exec('DELETE FROM chat_messages WHERE id = ?', input.id);
+					this.notifyReaders(input.id, { deleted: true });
 					for (const peer of this.ctx.getWebSockets())
 						send(peer, { type: 'deleted', id: input.id });
 				} else {
@@ -331,27 +338,17 @@ export class ChatRoom {
 				// A disconnected sender may no longer have an attachment.
 			}
 			for (const peer of this.ctx.getWebSockets()) send(peer, { type: 'message', message });
-			// Presence already connects eligible public-page readers. Reuse it for a
-			// best-effort unread signal instead of opening a second socket per tab.
-			if (this.env.PRESENCE_ROOMS) {
-				try {
-					this.ctx.waitUntil(
-						Promise.resolve()
-							.then(() => {
-								const rooms = this.env.PRESENCE_ROOMS;
-								return rooms.get(rooms.idFromName('sitewide')).fetch(
-									new Request('https://presence.internal/chat-notification', {
-										method: 'POST',
-										body: message.id
-									})
-								);
-							})
-							.catch(() => {})
-					);
-				} catch {
-					// An unavailable notification must not undo a stored chat message.
-				}
-			}
+			// The optional tab capability never enters history, logs or the stored row.
+			this.notifyReaders(
+				message.id,
+				input.previewKey
+					? {
+							key: input.previewKey,
+							nick: message.nick,
+							text: Array.from(message.text.replace(/\s+/gu, ' ')).slice(0, 100).join('')
+						}
+					: null
+			);
 			send(socket, {
 				type: 'ack',
 				requestId: input.requestId,
@@ -367,6 +364,31 @@ export class ChatRoom {
 			});
 		} finally {
 			this.pendingSockets.delete(socket);
+		}
+	}
+
+	notifyReaders(id, preview) {
+		if (!this.env.PRESENCE_ROOMS) return;
+		// Best effort only. An unavailable preview must never undo an accepted send.
+		try {
+			this.ctx.waitUntil(
+				Promise.resolve()
+					.then(() => {
+						const rooms = this.env.PRESENCE_ROOMS;
+						return rooms.get(rooms.idFromName('sitewide')).fetch(
+							new Request(
+								'https://presence.internal/' + (preview ? 'chat-preview' : 'chat-notification'),
+								{
+									method: 'POST',
+									body: preview ? JSON.stringify({ id, ...preview }) : id
+								}
+							)
+						);
+					})
+					.catch(() => {})
+			);
+		} catch {
+			// Some test and legacy runtimes have no waitUntil.
 		}
 	}
 

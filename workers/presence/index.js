@@ -215,12 +215,44 @@ export class PresenceRoom {
 
 	async fetch(request) {
 		const url = new URL(request.url);
-		// This endpoint is called only by the sibling ChatRoom Durable Object,
-		// after a message is stored. No message text or nickname is forwarded.
+		// Only the sibling ChatRoom can call these internal endpoints. Never
+		// accept a client-supplied URL, page key, sender id or unmoderated text.
 		if (request.method === 'POST' && url.pathname === '/chat-notification') {
 			const id = await request.text();
 			if (!/^[a-f0-9-]{36}$/.test(id)) return new Response('Invalid message', { status: 400 });
 			this.broadcastReader([V, 'z', id]);
+			return new Response(null, { status: 204 });
+		}
+		if (request.method === 'POST' && url.pathname === '/chat-preview') {
+			const data = await request.json().catch(() => null);
+			if (!data || typeof data.id !== 'string' || !/^[a-f0-9-]{36}$/.test(data.id))
+				return new Response('Invalid message', { status: 400 });
+			if (data.deleted === true) {
+				for (const socket of this.ctx.getWebSockets('social')) send(socket, [V, 'x', data.id]);
+				return new Response(null, { status: 204 });
+			}
+			if (
+				typeof data.nick !== 'string' ||
+				data.nick.length > 24 ||
+				typeof data.text !== 'string' ||
+				data.text.length > 200
+			)
+				return new Response('Invalid excerpt', { status: 400 });
+			// Only a live socket knows its own ephemeral capability. Look up the
+			// validated room at delivery time, without storing a page in chat.
+			const source =
+				typeof data.key === 'string' && /^[a-f0-9-]{36}$/.test(data.key)
+					? this.ctx.getWebSockets('invite:' + data.key).find(isConnected)
+					: null;
+			const tag = source && socketAttachment(source)?.roomTag;
+			const recipients = new Set(tag ? this.roomPeers(tag) : []);
+			const preview = [V, 'v', data.id, data.nick, data.text];
+			for (const socket of this.peers) {
+				if (socket === source) continue;
+				if (recipients.has(socket) && socketAttachment(socket)?.social)
+					sendSitewide(socket, preview);
+				else send(socket, [V, 'z', data.id]);
+			}
 			return new Response(null, { status: 204 });
 		}
 		if (request.method !== 'GET' || request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
@@ -314,6 +346,11 @@ export class PresenceRoom {
 		};
 
 		const tags = [tag];
+		const inviteKey = url.searchParams.get('social') === '1' ? crypto.randomUUID() : '';
+		if (inviteKey) {
+			peer.social = true;
+			tags.push('social', 'invite:' + inviteKey);
+		}
 		if (rateKey) tags.push(`address:${rateKey}`);
 		if (view) tags.push(cursorTag);
 		this.ctx.acceptWebSocket(server, tags);
@@ -338,7 +375,10 @@ export class PresenceRoom {
 			if (socket === server) continue;
 			const other = socketAttachment(socket);
 			if (other?.pageKey) sendSitewide(server, sitewideReaderFrame(other));
+			if (inviteKey && other?.officeUntil > Date.now() && other.ownerUntil > Date.now())
+				send(server, [V, 'a', other.id, other.officeUntil]);
 		}
+		if (inviteKey) send(server, [V, 'i', inviteKey]);
 		sendSitewide(server, [V, 'g']);
 		this.broadcastSitewide(pageKey, counts.get(pageKey) ?? { count: 0, title: '' }, server);
 		this.broadcastReader(sitewideReaderFrame(peer), server);
@@ -377,6 +417,32 @@ export class PresenceRoom {
 			return;
 		}
 
+		if (message.type === 'hello') {
+			const now = Date.now();
+			if (!peer.social || message.target === peer.id || now - (peer.helloAt || 0) < 10_000) return;
+			const target = this.roomPeers(peer.roomTag).find((other) => {
+				const recipient = socketAttachment(other);
+				return other !== socket && recipient?.social && recipient.id === message.target;
+			});
+			if (!target) return;
+			peer.helloAt = now;
+			socket.serializeAttachment(peer);
+			send(target, [V, 'h', peer.id]);
+			return;
+		}
+
+		if (message.type === 'office') {
+			const now = Date.now();
+			if (!peer.social || !peer.owner || !(peer.ownerUntil > now)) return;
+			if (message.open && (peer.officeUntil > now || now - (peer.officeAt || 0) < 60_000)) return;
+			if (message.open) peer.officeAt = now;
+			peer.officeUntil = message.open ? Math.min(now + 30 * 60_000, peer.ownerUntil) : 0;
+			socket.serializeAttachment(peer);
+			if (peer.officeUntil) this.ctx.waitUntil(this.scheduleExpiry(peer.officeUntil));
+			this.announceOffice(peer);
+			return;
+		}
+
 		if (message.type === 'position') {
 			if (!peer.cursorTag) return;
 			peer.x = message.x;
@@ -405,9 +471,15 @@ export class PresenceRoom {
 			peer.nick = nick;
 			peer.owner = owner;
 			peer.ownerUntil = ownerUntil;
+			if (peer.officeUntil && !owner) {
+				peer.officeUntil = 0;
+				this.announceOffice(peer);
+			}
 			if (owner) this.ctx.waitUntil(this.scheduleExpiry(ownerUntil));
 			socket.serializeAttachment(peer);
 			if (peer.pageKey) this.broadcastReader(sitewideReaderFrame(peer), socket);
+			// The host needs confirmation before exposing the owner controls.
+			if (peer.social && owner) sendSitewide(socket, sitewideReaderFrame(peer));
 			return;
 		}
 
@@ -428,6 +500,11 @@ export class PresenceRoom {
 		}
 	}
 
+	announceOffice(peer) {
+		for (const socket of this.ctx.getWebSockets('social'))
+			send(socket, [V, 'a', peer.id, peer.officeUntil]);
+	}
+
 	async scheduleExpiry(expiry) {
 		const current = await this.ctx.storage.getAlarm();
 		if (current === null || current > expiry) await this.ctx.storage.setAlarm(expiry);
@@ -438,6 +515,12 @@ export class PresenceRoom {
 		for (const socket of this.peers) {
 			const peer = socketAttachment(socket);
 			if (!peer?.owner) continue;
+			if (peer.officeUntil && peer.officeUntil <= Date.now()) {
+				peer.officeUntil = 0;
+				socket.serializeAttachment(peer);
+				this.announceOffice(peer);
+			}
+			if (peer.officeUntil) next = Math.min(next, peer.officeUntil);
 			if (peer.ownerUntil > Date.now()) {
 				next = Math.min(next, peer.ownerUntil);
 				continue;
