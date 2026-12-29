@@ -1,7 +1,7 @@
 import { tokenizer } from '@orama/orama/components';
 import { mismatches, type ParsedQuery } from '../search-filters.ts';
 import { createIdeasSearchSnippet } from '../ideas-search-snippet.js';
-import { identifiers, SEARCH_STOP_WORDS } from '../search-terms.js';
+import { identifiers, searchWords, specificTerm, SEARCH_STOP_WORDS } from '../search-terms.js';
 import { normalizeSearch, type SearchResult } from '../site-search.js';
 import type { createSearchIndex } from './site-search.js';
 import { constraints, lexicalHits } from './search-matching.ts';
@@ -115,13 +115,57 @@ function subjects(catalog: Catalog, text: string) {
 	}
 	mentions.sort((a, b) => a.start - b.start || b.end - a.end);
 	const first = mentions[0];
-	if (!first) return comparisonParts(text).map((text) => ({ text, record: undefined }));
+	const parts = comparisonParts(text);
+	if (!first) return parts.map((text) => ({ text, record: undefined }));
 	const second = mentions.find((m) => m.start >= first.end);
-	if (second) return [first, second].map(({ record }) => ({ text: record.title, record }));
-	return comparisonParts(text).map((part) => ({
+	if (second) {
+		// A qualifier can sit outside the title, e.g. "the React 18.2 section of Clone Open Source Apps".
+		return [first, second].map(({ record }, i) => {
+			const part = parts[i];
+			const qualified =
+				parts.length === 2 &&
+				identifiers(normalizeSearch(part)).length > 0 &&
+				phraseStart(terms(part), titleTerms(record)) >= 0;
+			return { text: qualified ? part : record.title, record };
+		});
+	}
+	return parts.map((part) => ({
 		text: part,
 		record: phraseStart(terms(part), titleTerms(first.record)) >= 0 ? first.record : undefined
 	}));
+}
+
+// Keep a release tied to its product without requiring every word in a question.
+// "Python 3.0" and "6.3 Astra" both need more than a coincidental version hit.
+const versionContext = new Set([
+	...SEARCH_STOP_WORDS,
+	'version',
+	'release',
+	'compare',
+	'contrast',
+	'between',
+	'changed',
+	'changes',
+	'new',
+	'explain',
+	'about',
+	'support',
+	'versus',
+	'vs'
+]);
+function subjectRequirements(text: string) {
+	const words = searchWords(normalizeSearch(text));
+	const required = words.filter(specificTerm);
+	for (const [i, word] of words.entries()) {
+		if (!/^\d+\./.test(word)) continue;
+		const before = words[i - 1];
+		const product = [
+			before === 'version' || before === 'release' ? words[i - 2] : before,
+			words[i + 1]
+		].find((term) => term && !versionContext.has(term) && !/^\d/.test(term));
+		if (product && !required.includes(product)) required.push(product);
+	}
+	return required;
 }
 
 const referenceHeading =
@@ -158,13 +202,13 @@ export function prepareAssistantSources(
 	// Compare each release independently. A source about the second release
 	// need not mention the first one or repeat the wording of the question.
 	const eligibleFor = (text: string) => {
-		const versions = identifiers(normalizeSearch(text));
+		const required = subjectRequirements(text);
 		return (p: Passage) =>
 			p.record.type === 'article' &&
 			!p.metadata &&
 			p.text.length >= 40 &&
 			allowed.document(p.record) &&
-			allowed.passage(p, versions) &&
+			allowed.passage(p, required) &&
 			!mismatches(p.record, query.filters).length;
 	};
 	const groups = subjects(catalog, query.text);

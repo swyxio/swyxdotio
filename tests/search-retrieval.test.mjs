@@ -198,6 +198,42 @@ test('a comparison keeps version requirements on the right subject, even in a qu
 	);
 });
 
+test('a release needs its product, including semantic hits and qualifiers beside named titles', async () => {
+	const catalog = makeCatalog([
+		...fixture,
+		{
+			title: 'Software 3.0',
+			slug: 'software',
+			date: '2025-06-20',
+			content: 'English is the new programming language for describing our requirements.'
+		},
+		{
+			title: 'Python 3.0',
+			slug: 'python',
+			date: '2008-12-03',
+			content: 'Print is now a function and the language uses Unicode strings by default.'
+		}
+	]);
+	const semantic = async () => catalog.passages.map((_, id) => ({ id: String(id), score: 0.99 }));
+	for (const [text, expected] of [
+		['What changed in Python 3.0?', ['/python']],
+		['What changed in Ruby 3.0?', []],
+		['What changed in 3.0 Python?', ['/python']],
+		[
+			'Compare Learn in Public with the React 18.2 section of Clone Open Source Apps.',
+			['/learn-in-public']
+		],
+		['Compare Clone Open Source Apps 18.2 and Learn in Public', ['/learn-in-public']]
+	]) {
+		const sources = await retrieveAssistantSources(catalog, parseQuery(text), semantic);
+		assert.deepEqual(
+			sources.map((p) => p.url),
+			expected,
+			text
+		);
+	}
+});
+
 test('comparisons without article names give each subject a turn', async () => {
 	const index = makeCatalog([
 		{
