@@ -29,6 +29,14 @@ class FakeContext {
 	constructor() {
 		this.sockets = [];
 		this.tags = new Map();
+		this.tasks = [];
+		this.storage = {
+			getAlarm: async () => this.scheduled ?? null,
+			setAlarm: async (time) => (this.scheduled = time)
+		};
+	}
+	waitUntil(task) {
+		this.tasks.push(task);
 	}
 	acceptWebSocket(socket, tags = []) {
 		this.sockets.push(socket);
@@ -60,10 +68,11 @@ function setup() {
 		}
 	};
 	return {
-		async connect(room, roomName, title = '', extra = '', keys = null) {
+		async connect(room, roomName, title = '', extra = '', keys = null, flags = []) {
 			const url = new URL('https://presence.internal/connect');
 			url.searchParams.set('room', roomName);
 			url.searchParams.set('title', title);
+			for (const flag of flags) url.searchParams.set(flag, '1');
 			if (extra) url.searchParams.set('unused', extra);
 			const headers = new Headers({ upgrade: 'websocket' });
 			if (keys) {
@@ -124,16 +133,21 @@ test('content anchors stay page-scoped and survive snapshot and hibernation', as
 	console.warn = () => {};
 	try {
 		let room = new PresenceRoom(ctx, {});
-		const first = (await fixture.connect(room, 'article:post', 'Post')).socket;
-		const otherPage = (await fixture.connect(room, 'page:home', 'Home')).socket;
-		const samePage = (await fixture.connect(room, 'article:post', 'Post')).socket;
+		const first = (await fixture.connect(room, 'article:post', 'Post', '', null, ['view', 'share']))
+			.socket;
+		const otherPage = (
+			await fixture.connect(room, 'page:home', 'Home', '', null, ['view', 'share'])
+		).socket;
+		const samePage = (
+			await fixture.connect(room, 'article:post', 'Post', '', null, ['view', 'share'])
+		).socket;
 		const id = first.deserializeAttachment().id;
 		const anchor = [42, 2300, 7500, 4294967295];
 		room.webSocketMessage(first, JSON.stringify([1, 'p', 0.2, 0.4, 'd', ...anchor]));
 		assert.deepEqual(framesOf(samePage, 'm').at(-1), [1, 'm', id, 0.2, 0.4, 'd', ...anchor]);
 		assert.equal(framesOf(otherPage, 'm').length, 0);
 		room = new PresenceRoom(ctx, {});
-		const later = (await fixture.connect(room, 'article:post', 'Post')).socket;
+		const later = (await fixture.connect(room, 'article:post', 'Post', '', null, ['view'])).socket;
 		assert.deepEqual(
 			framesOf(later, 's')
 				.find((frame) => frame[2][0][0] === id)[2][0]
@@ -185,8 +199,11 @@ test('sitewide counts include each admitted socket while cursors stay within a p
 	console.warn = () => {};
 	try {
 		let room = new PresenceRoom(ctx, {});
-		const home1 = (await fixture.connect(room, 'page:home', 'Home', 'secret-query')).socket;
-		const home2 = (await fixture.connect(room, 'page:home', 'Home')).socket;
+		const home1 = (
+			await fixture.connect(room, 'page:home', 'Home', 'secret-query', null, ['view', 'share'])
+		).socket;
+		const home2 = (await fixture.connect(room, 'page:home', 'Home', '', null, ['view', 'share']))
+			.socket;
 		const article = (await fixture.connect(room, 'article:public-post', 'A public article')).socket;
 
 		assert.deepEqual(framesOf(home1, 'g')[0], [1, 'g', 'page:home', 1, 'Home']);
@@ -241,7 +258,7 @@ test('sitewide counts include each admitted socket while cursors stay within a p
 	}
 });
 
-test('legacy per-page sockets continue communicating during worker-first rollout', async () => {
+test('legacy sockets without consent are excluded during worker-first rollout', async () => {
 	const ctx = new FakeContext();
 	const legacy = new Socket();
 	legacy.serializeAttachment({
@@ -259,12 +276,12 @@ test('legacy per-page sockets continue communicating during worker-first rollout
 	try {
 		const room = new PresenceRoom(ctx, {});
 		const current = (await fixture.connect(room, 'page:home', 'Home')).socket;
-		assert.equal(framesOf(current, 's').length, 1);
-		assert.equal(framesOf(legacy, 'j').length, 1);
+		assert.equal(framesOf(current, 's').length, 0);
+		assert.equal(framesOf(legacy, 'j').length, 0);
 		room.webSocketMessage(legacy, '[1,"p",0.1,0.2,"d"]');
 		room.webSocketMessage(current, '[1,"p",0.3,0.4,"d"]');
-		assert.equal(framesOf(current, 'm').length, 1);
-		assert.equal(framesOf(legacy, 'm').length, 1);
+		assert.equal(framesOf(current, 'm').length, 0);
+		assert.equal(framesOf(legacy, 'm').length, 0);
 	} finally {
 		fixture.restore();
 		console.warn = oldWarn;
@@ -278,7 +295,8 @@ test('registered page and article with the same slug have separate roster rows a
 	console.warn = () => {};
 	try {
 		const room = new PresenceRoom(ctx, {});
-		const page = (await fixture.connect(room, 'page:home', 'Homepage')).socket;
+		const page = (await fixture.connect(room, 'page:home', 'Homepage', '', null, ['view', 'share']))
+			.socket;
 		const article = (await fixture.connect(room, 'article:home', 'The home essay')).socket;
 		assert.ok(
 			article.frames.some(
@@ -311,7 +329,9 @@ test('the latest validated page title survives its reader leaving and hibernatio
 	console.warn = () => {};
 	try {
 		let room = new PresenceRoom(ctx, {});
-		const first = (await fixture.connect(room, 'article:post', 'Original title')).socket;
+		const first = (
+			await fixture.connect(room, 'article:post', 'Original title', '', null, ['view', 'share'])
+		).socket;
 		const second = (await fixture.connect(room, 'article:post', 'Updated title')).socket;
 		assert.deepEqual(framesOf(first, 'g').at(-1), [1, 'g', 'article:post', 2, 'Updated title']);
 		ctx.sockets.reverse();
@@ -334,7 +354,7 @@ test('the latest validated page title survives its reader leaving and hibernatio
 	}
 });
 
-test('already tagged per-page sockets keep communicating during a second worker-first rollout', async () => {
+test('old page tags do not imply permission to see or share positions', async () => {
 	const ctx = new FakeContext();
 	const fixture = setup(ctx);
 	const oldWarn = console.warn;
@@ -344,14 +364,15 @@ test('already tagged per-page sockets keep communicating during a second worker-
 		const earlier = (await fixture.connect(room, 'page:home', 'Home')).socket;
 		const earlierState = earlier.deserializeAttachment();
 		earlierState.pageKey = 'home';
+		delete earlierState.cursorTag;
 		earlier.serializeAttachment(earlierState);
 		room = new PresenceRoom(ctx, {});
 		const current = (await fixture.connect(room, 'page:home', 'Home')).socket;
-		assert.equal(framesOf(current, 's').length, 1);
+		assert.equal(framesOf(current, 's').length, 0);
 		room.webSocketMessage(earlier, '[1,"p",0.1,0.2,"d"]');
 		room.webSocketMessage(current, '[1,"p",0.3,0.4,"d"]');
-		assert.equal(framesOf(current, 'm').length, 1);
-		assert.equal(framesOf(earlier, 'm').length, 1);
+		assert.equal(framesOf(current, 'm').length, 0);
+		assert.equal(framesOf(earlier, 'm').length, 0);
 	} finally {
 		fixture.restore();
 		console.warn = oldWarn;
@@ -493,10 +514,51 @@ test('only a signed owner session can claim the gold roster name, including in s
 			framesOf(next, 'u').find((row) => row[2] === id),
 			[1, 'u', id, 'page:home', 'swyx', true]
 		);
+		await Promise.all(ctx.tasks);
+		assert.equal(ctx.scheduled, Number(token.split('.')[0]));
+		const expired = sender.deserializeAttachment();
+		expired.ownerUntil = Date.now() - 1;
+		sender.serializeAttachment(expired);
+		await room.alarm();
+		assert.equal(sender.deserializeAttachment().owner, false);
+		assert.notEqual(framesOf(reader, 'u').at(-1)[4], 'swyx');
 		room.webSocketMessage(sender, JSON.stringify([1, 'n', 'Ada']));
 		assert.deepEqual(framesOf(reader, 'u').at(-1), [1, 'u', id, 'page:home', 'Ada']);
 	} finally {
 		fixture.restore();
 		console.warn = oldWarn;
+	}
+});
+
+test('viewing and sharing are separately enforced for movement, roster and snapshots', async () => {
+	const ctx = new FakeContext();
+	const fixture = setup();
+	try {
+		const room = new PresenceRoom(ctx, {});
+		const join = async (...flags) =>
+			(await fixture.connect(room, 'page:home', 'Home', '', null, flags)).socket;
+		const quiet = await join();
+		const viewer = await join('view');
+		const sharer = await join('share');
+		const other = await join('share');
+		const late = await join('view');
+		assert.equal(framesOf(late, 's').length, 2);
+		assert.equal(framesOf(quiet, 's').length, 0);
+		assert.equal(framesOf(quiet, 'j').length, 0);
+		assert.equal(framesOf(quiet, 'u').length, 4);
+		for (const socket of [quiet, viewer, sharer])
+			room.webSocketMessage(socket, '[1,"p",0.4,0.6,"r"]');
+		assert.equal(framesOf(late, 'm').length, 1);
+		assert.equal(framesOf(viewer, 'm').length, 1);
+		assert.equal(framesOf(quiet, 'm').length, 0);
+		assert.equal(framesOf(other, 'm').length, 0);
+		assert.equal(quiet.deserializeAttachment().mode, 'd');
+		assert.equal(viewer.deserializeAttachment().mode, 'd');
+		sharer.readyState = 3;
+		room.webSocketClose(sharer, 1000);
+		assert.equal(framesOf(late, 'l').length, 1);
+		assert.equal(framesOf(quiet, 'l').length, 0);
+	} finally {
+		fixture.restore();
 	}
 });

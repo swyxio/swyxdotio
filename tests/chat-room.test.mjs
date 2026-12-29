@@ -405,3 +405,53 @@ test('private verification grants a time-limited token without posting, storing,
 		]).includes(ownerToken)
 	);
 });
+
+test('reply references survive wakeup, while only verified owners can delete or mute', async () => {
+	const h = roomHarness();
+	h.env.CHAT_OWNER_HANDLE = 'swyx-test-only';
+	h.env.CHAT_OWNER_SIGNING_KEY = 'test-signing-key';
+	const { issueOwnerToken } = await import('../workers/presence/owner.js');
+	const token = issueOwnerToken(h.env, h.env.CHAT_OWNER_HANDLE);
+	let room = new ChatRoom(h.ctx, h.env);
+	const send = async (input) => {
+		const peer = socket();
+		h.peers.push(peer);
+		await room.webSocketMessage(peer, JSON.stringify({ requestId: 'one', ...input }));
+		return peer.frames.at(-1);
+	};
+	const guest = { type: 'message', nick: 'Alice', text: 'hello' };
+	assert.equal((await send({ ...guest, text: 'hey ___' })).type, 'error');
+	const original = await send(guest);
+	const reply = await send({ ...guest, nick: 'Bob', text: 'hey', replyTo: original.id });
+	assert.equal(reply.type, 'ack');
+	room = new ChatRoom(h.ctx, h.env);
+	assert.equal(room.recentMessages().find((row) => row.id === reply.id).replyTo, original.id);
+	const action = { id: original.id, ownerToken: token };
+	for (const type of ['delete', 'mute']) {
+		assert.equal(
+			(await send({ ...action, type, ownerToken: 'invalid', owner: true, nick: 'swyx' })).type,
+			'error'
+		);
+	}
+	assert.equal((await send({ ...guest, ownerToken: token })).type, 'ack');
+	const ownerMessage = room.recentMessages().find((row) => row.owner);
+	assert.equal((await send({ ...action, id: ownerMessage.id, type: 'mute' })).type, 'error');
+	assert.equal((await send({ ...action, type: 'mute' })).type, 'ack');
+	assert.ok(h.nextAlarm <= Date.now() + 3600000);
+	assert.match((await send({ ...guest, nick: 'aLiCe' })).message, /muted/);
+	assert.equal((await send({ ...action, type: 'delete' })).type, 'ack');
+	assert.ok(
+		h.peers.every((peer) =>
+			peer.frames.some((frame) => frame.type === 'deleted' && frame.id === original.id)
+		)
+	);
+	assert.equal((await send({ ...guest, nick: 'Bob', replyTo: original.id })).type, 'error');
+	assert.equal(
+		room.recentMessages().some((row) => row.id === original.id),
+		false
+	);
+	h.db.exec('UPDATE chat_mutes SET until_ms = 0');
+	await room.alarm();
+	assert.equal(h.db.prepare('SELECT COUNT(*) AS count FROM chat_mutes').get().count, 0);
+	assert.equal((await send(guest)).type, 'ack');
+});
