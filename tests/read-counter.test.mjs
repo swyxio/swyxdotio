@@ -53,6 +53,15 @@ test('resolves finite page keys and persisted public articles', () => {
 	assert.equal(resolveReadCounterKey(manifest, '../escape'), null);
 });
 
+test('luck keeps its original counter while only the published slug is public', () => {
+	const posts = { ...manifest, blogposts: [{ slug: 'luck', title: 'How to Create Luck' }] };
+	assert.equal(resolveReadCounterKey(posts, 'luck'), 'article:create-luck');
+	assert.equal(resolveReadCounterKey(posts, 'create-luck'), null);
+	assert.equal(resolveReadCounterKey(null, 'luck'), null);
+	assert.equal(canonicalReadPath('luck'), '/luck');
+	assert.equal(displayedReadCount('luck', 200), 1_500_200);
+});
+
 test('builds canonical public paths without accepting arbitrary input', () => {
 	assert.equal(canonicalReadPath('home'), '/');
 	assert.equal(canonicalReadPath('learn-in-public'), '/learn-in-public');

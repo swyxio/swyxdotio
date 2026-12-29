@@ -5,7 +5,7 @@ import { readingThreadFor } from '../src/lib/reading-threads.js';
 test('curated threads appear only for their chosen essays and never link to the current essay', () => {
 	for (const slug of [
 		'learn-in-public',
-		'create-luck',
+		'luck',
 		'part-time-creator-manifesto',
 		'notice-me',
 		'cognition',

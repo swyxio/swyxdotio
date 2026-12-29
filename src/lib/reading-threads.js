@@ -4,7 +4,7 @@ const READING_THREADS = [
 		title: 'Learning in public',
 		articles: [
 			{ href: '/learn-in-public', title: 'Learn in Public' },
-			{ href: '/create-luck', title: 'How to Create Luck' },
+			{ href: '/luck', title: 'How to Create Luck' },
 			{ href: '/part-time-creator-manifesto', title: 'The Part-Time Creator Manifesto' },
 			{ href: '/notice-me', title: 'Getting Senpai To Notice You' }
 		]

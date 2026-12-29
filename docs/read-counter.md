@@ -48,7 +48,7 @@ seeds were multiplied by five before being committed.
 Notable v1 values include:
 
 - `learn-in-public`: 10,000,000
-- `create-luck`: 1,500,000
+- `luck`: 1,500,000
 - `cloudflare-go`: 750,000
 - `js-third-age`: 625,000
 - `css-100-bytes`: 500,000

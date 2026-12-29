@@ -1,4 +1,4 @@
-import { isObviousBot, isSameOriginRead, resolveReadCounterKey } from './read-counter.js';
+import { isObviousBot, isSameOriginRead, resolvePublicPageKey } from './read-counter.js';
 import { PAGE_SOCIAL_CARDS } from './social-meta.js';
 import { isBlogSlug } from './slug.js';
 
@@ -45,7 +45,7 @@ export function resolvePresenceRoom(manifest, requestedKey) {
 			: null;
 	}
 	// Existing clients use bare keys and retain their original page-first mapping.
-	return resolveReadCounterKey(manifest, requestedKey);
+	return resolvePublicPageKey(manifest, requestedKey);
 }
 
 /**

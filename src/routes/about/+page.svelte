@@ -101,7 +101,7 @@
 				>
 			</li>
 			<li>
-				<a href="/create-luck">How to Create Luck</a><span
+				<a href="/luck">How to Create Luck</a><span
 					>Making more room for good things to happen.</span
 				>
 			</li>

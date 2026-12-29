@@ -10,7 +10,7 @@ export const FEATURED_ESSAYS = [
 		category: 'A useful philosophy'
 	},
 	{
-		href: '/create-luck',
+		href: '/luck',
 		illustration: '/assets/literary/luck-vignette.webp',
 		quote: 'luck can be created',
 		note: 'How much of luck is a skill?',

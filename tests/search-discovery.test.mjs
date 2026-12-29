@@ -20,6 +20,21 @@ test('legacy discovery redirects are permanent and use valid archive category fi
 	}
 });
 
+test('old luck essay links redirect directly to the new slug before the writing wildcard', async () => {
+	const rules = (await readFile(new URL('_redirects', root), 'utf8')).split('\n');
+	for (const path of [
+		'/create-luck',
+		'/create_luck',
+		'/writing/create-luck',
+		'/writing/create_luck'
+	]) {
+		for (const source of [path, `${path}/`]) {
+			const index = rules.indexOf(`${source} /luck 301`);
+			assert.ok(index >= 0 && index < rules.indexOf('/writing/* /:splat 301'), source);
+		}
+	}
+});
+
 test('homepage archive links use valid categories and canonical article paths', async () => {
 	const writing = await readFile(new URL('src/components/FeaturedWriting.svelte', root), 'utf8');
 	const speaking = await readFile(new URL('src/components/FeaturedSpeaking.svelte', root), 'utf8');
@@ -27,7 +42,7 @@ test('homepage archive links use valid categories and canonical article paths', 
 	assert.match(writing, /href="\/ideas\?show=Essay"/);
 	assert.match(speaking, /href="\/ideas\?show=Talk"/);
 	assert.doesNotMatch(`${writing}\n${speaking}`, /href="\/ideas\/|show=(?:Talks|Essays|Podcasts)/);
-	assert.doesNotMatch(writing, /href="\/(?:learn-in-public|create-luck|js-third-age|about)\/"/);
+	assert.doesNotMatch(writing, /href="\/(?:learn-in-public|luck|js-third-age|about)\/"/);
 });
 
 test('personal writing and drawing tools prohibit indexing and stay out of discovery', async () => {

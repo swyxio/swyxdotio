@@ -22,7 +22,7 @@ const fixture = [
 	},
 	{
 		title: 'How to Create Luck',
-		slug: 'create-luck',
+		slug: 'luck',
 		date: '2020-08-29',
 		content:
 			'## Binary Luck\n\nSome people see luck as a binary result of chance and privilege.\n\n## Luck Surface Area\n\nIncrease your luck surface area by doing more things and telling other people about them.'
@@ -61,7 +61,7 @@ const catalog = makeCatalog(
 		: fixture
 );
 const learning = ['/learn-in-public', /learning exhaust/i];
-const luck = ['/create-luck#luck-surface-area', /doing and telling|tell.+people/i];
+const luck = ['/luck#luck-surface-area', /doing and telling|tell.+people/i];
 const talk = ['/cfp-advice#pick-a-topic', /intersection/i];
 const clone = ['/clone-open-source-apps', /original.+source/i];
 

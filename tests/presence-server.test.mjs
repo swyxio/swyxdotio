@@ -33,6 +33,12 @@ test('presence rooms are restricted to registered pages and public manifest arti
 	assert.equal(resolvePresenceRoom(manifest, 'made-up-post'), null);
 });
 
+test('renamed articles use their public slug for both presence clients', () => {
+	const posts = { ...manifest, blogposts: [{ slug: 'luck', title: 'How to Create Luck' }] };
+	assert.equal(resolvePresenceRoom(posts, 'luck'), 'article:luck');
+	assert.equal(resolvePresenceRoom(posts, 'article:luck'), 'article:luck');
+});
+
 test('room titles distinguish the registered homepage from an article named home', () => {
 	assert.equal(presenceRoomTitle(manifest, 'page:home'), 'Shawn @swyx Wang');
 	assert.equal(presenceRoomTitle(manifest, 'article:home'), 'Home article');
