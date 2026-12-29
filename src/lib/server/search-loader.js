@@ -60,13 +60,15 @@ export async function loadSiteSearch(fetch, platform, params, generation) {
 		key,
 		platform?.context,
 		params,
-		async (page) => {
+		async (page, complete) => {
 			const catalog = await loadSearchCatalog(fetch, platform, page.terms, generation);
 			indexed = performance.now();
 			// Let vector I/O run while the first lexical query builds the lazy index.
 			const semantic = semanticMatches(catalog, dev ? undefined : platform, page.terms.text);
 			if (page.terms.text) void catalog.engine;
-			const results = searchCatalog(catalog, page, await semantic);
+			// Public canonical searches rank once. The cache returns just the requested slice.
+			const range = complete ? { ...page, limit: catalog.records.length } : page;
+			const results = searchCatalog(catalog, range, await semantic);
 			if (!dev && page.terms.text) scheduleEmbeddingWarmup(catalog, platform);
 			return results;
 		},
