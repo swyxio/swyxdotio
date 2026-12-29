@@ -35,6 +35,16 @@ export async function loadSearchCatalog(
 	allowProjection = true
 ) {
 	const store = platform?.env?.CONTENT_MANIFEST;
+	// Ask can quote body text. Always check the live publication for withdrawals,
+	// even if the independent generation marker still points to a valid old index.
+	// This path must not displace the regular dialog's warm catalog.
+	if ('filters' in query) {
+		const items = await listAllContent(fetch, platform);
+		const catalog = cachedSearchIndex(projectSearchCatalog(items, redirects), items);
+		if (hasEligibleWriting(catalog, query) && store && platform?.context)
+			await catalog.prepare(store, platform.context, !!query.text);
+		return catalog;
+	}
 	if (
 		!allowProjection ||
 		!generation ||
@@ -71,8 +81,7 @@ export async function loadSearchCatalog(
 		});
 	}
 	const catalog = await current.value;
-	const needsText =
-		'filters' in query ? hasEligibleWriting(catalog, query) : query.text || query.excluded.length;
+	const needsText = query.text || query.excluded.length;
 	if (needsText && store && platform?.context) {
 		// Issue the immutable matrix, passage and dictionary reads concurrently.
 		if (!dev && query.text) preloadSearchVectors(platform, catalog);

@@ -539,7 +539,8 @@ After deployment:
   Prefix queries look up postings in a sorted dictionary. Typo fallback builds the Orama
   radix tree on demand. The complete vector matrix is immutable for its model and ordered
   passage set. Missing vectors retain the per-hash lookup and bounded background warmup.
-  Missing or expired projections fall back to the regular content loader.
+  Missing or expired projections fall back to the regular content loader. Ask checks the
+  current content manifest before selecting passages to quote, even during KV propagation.
   Bump the projection version in `search-publish.js` when projection rules change, and the
   relevant passage, lexical or matrix version when changing its format or inputs.
   Run `npm run search:index -- --lexical-only` to seed from published KV data without

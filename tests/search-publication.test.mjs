@@ -114,6 +114,20 @@ test('publication skips Markdown, reuses immutable vectors and falls back across
 	assert.deepEqual(await semanticMatches(reused, platform, query.q), matches);
 	assert.equal((await warmEmbeddings(reused, platform.env)).remaining, 0);
 	assert.deepEqual(reads, []);
+	// A withdrawal can arrive at this edge before its generation marker does.
+	const { parseQuery } = await vite.ssrLoadModule('/src/lib/search-filters.ts');
+	values.set(
+		CONTENT_MANIFEST_KEY,
+		encodeContentManifest([{ ...posts[0], isPrivate: true }], generation())
+	);
+	const ask = await loadSearchCatalog(
+		fetch,
+		platform,
+		parseQuery('zebracorn'),
+		new Date(now - 61000).toISOString()
+	);
+	assert.ok(!ask.records.some((r) => r.url === '/sample'));
+	assert.deepEqual(reads, [CONTENT_MANIFEST_KEY]);
 	// Wrong generation, wrong digest, missing dependencies and corrupted matrix.
 	const next = projectionKey(generation());
 	values.set(next, manifest);
