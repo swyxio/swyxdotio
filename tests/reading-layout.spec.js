@@ -229,3 +229,37 @@ test('both desktop rails remain scrollable in a short window', async ({ page }) 
 	expect(indexBox.y + indexBox.height).toBeLessThanOrEqual(320);
 	expect(lastIndexLink.y + lastIndexLink.height).toBeLessThanOrEqual(320);
 });
+
+test('marked essays open the desktop contents beside the title and keep margin notes clear', async ({
+	page
+}) => {
+	await page.setViewportSize({ width: 1308, height: 844 });
+	await page.goto(new URL('/learn-in-public', articleUrl).href);
+	const index = page.getByRole('button', { name: 'index' });
+	const contents = page.getByRole('button', { name: 'Table of Contents' });
+	await expect(contents).toHaveAttribute('aria-expanded', 'true');
+	const current = page.locator('#floating-toc-items a[aria-current]');
+	await expect(current).toBeVisible();
+	await expect(current).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+	await expect(current).toHaveCSS('box-shadow', 'none');
+	await expect(current).toHaveCSS('border-radius', '0px');
+
+	const title = await page.locator('.article-header h1').boundingBox();
+	const note = await page.locator('.notebook-aside').boundingBox();
+	const left = await index.boundingBox();
+	const right = await contents.boundingBox();
+	if (!left || !right || !title || !note) throw new Error('Missing article navigation or note');
+	expect(Math.abs(left.y - right.y)).toBeLessThan(1);
+	expect(Math.abs(left.y - title.y)).toBeLessThan(12);
+	expect(note.x + note.width).toBeLessThan(right.x);
+	expect(title.x + title.width).toBeLessThan(right.x);
+	await page.mouse.wheel(0, 650);
+	await expect
+		.poll(() => contents.evaluate((el) => el.getBoundingClientRect().top))
+		.toBeLessThan(40);
+	expect((await index.boundingBox())?.y).toEqual((await contents.boundingBox())?.y);
+	await contents.click();
+	await expect(current).toBeHidden();
+	await contents.click();
+	await expect(current).toBeVisible();
+});

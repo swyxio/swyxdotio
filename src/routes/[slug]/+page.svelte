@@ -37,6 +37,7 @@
 	$: issueNumber = json?.ghMetadata?.issueUrl?.split('/')?.pop();
 
 	$: isCodingCareerLaunch = data.slug === 'launching-coding-career';
+	$: hasSections = json.hasSections || isCodingCareerLaunch;
 	$: socialArticle =
 		isCodingCareerLaunch && json.ghMetadata
 			? {
@@ -58,94 +59,93 @@
 	{/if}
 </svelte:head>
 
-{#key data.slug}<ArticleIndex {data} />{/key}
-<noscript><div class="article-index-fallback"><a href="/ideas">← All writing</a></div></noscript>
-{#key data.slug}
-	<TableOfContents
-		{toc}
-		hasSections={json.hasSections || isCodingCareerLaunch}
-		startCollapsed={!!json.passage}
-	/>
-{/key}
+<div class="article-layout">
+	{#key data.slug}<ArticleIndex {data} />{/key}
+	<noscript><div class="article-index-fallback"><a href="/ideas">← All writing</a></div></noscript>
+	{#key data.slug}
+		<TableOfContents {toc} {hasSections} />
+	{/key}
 
-{#key data.slug}
-	<article
-		use:toc.actions.root
-		class="prose reading-prose swyxcontent mx-auto w-full items-start justify-center dark:prose-invert"
-		class:has-translations={hasTranslations}
-	>
-		<header class="article-header">
-			{#if data.slug === 'america250'}<AmericaEssayArt />{/if}
-			{#if data.essay}
-				<img class="essay-art" src={data.essay.illustration} alt="" width="152" height="152" />
-			{/if}
-			<h1 class:illustrated={data.essay}>{json.title}</h1>
-			{#if json.subtitle}
-				<p class="article-deck">{json.subtitle}</p>
-			{/if}
-			<div class="article-byline">
-				<span>by <a href="/about">swyx</a></span>
-				{#if data.essay && json.passage}
-					<a class="find-line" href="#notebook-note"
-						><span aria-hidden="true">✧</span> Find the marked line</a
-					>
+	{#key data.slug}
+		<article
+			use:toc.actions.root
+			class="prose reading-prose swyxcontent mx-auto w-full items-start justify-center dark:prose-invert"
+			class:has-contents={hasSections}
+			class:has-translations={hasTranslations}
+		>
+			<header class="article-header">
+				{#if data.slug === 'america250'}<AmericaEssayArt />{/if}
+				{#if data.essay}
+					<img class="essay-art" src={data.essay.illustration} alt="" width="152" height="152" />
 				{/if}
-				{#if isCodingCareerLaunch}
-					<a href="https://learninpublic.org/" rel="external"> Open Sourced August 18, 2026 </a>
-				{:else if json.ghMetadata?.issueUrl}
-					<a href={json.ghMetadata.issueUrl} rel="external noreferrer" target="_blank">
+				<h1 class:illustrated={data.essay}>{json.title}</h1>
+				{#if json.subtitle}
+					<p class="article-deck">{json.subtitle}</p>
+				{/if}
+				<div class="article-byline">
+					<span>by <a href="/about">swyx</a></span>
+					{#if data.essay && json.passage}
+						<a class="find-line" href="#notebook-note"
+							><span aria-hidden="true">✧</span> Find the marked line</a
+						>
+					{/if}
+					{#if isCodingCareerLaunch}
+						<a href="https://learninpublic.org/" rel="external"> Open Sourced August 18, 2026 </a>
+					{:else if json.ghMetadata?.issueUrl}
+						<a href={json.ghMetadata.issueUrl} rel="external noreferrer" target="_blank">
+							<time datetime={new Date(json.date).toISOString()}>
+								{new Date(json.date).toISOString().slice(0, 10)}
+							</time>
+						</a>
+					{:else}
 						<time datetime={new Date(json.date).toISOString()}>
 							{new Date(json.date).toISOString().slice(0, 10)}
 						</time>
-					</a>
-				{:else}
-					<time datetime={new Date(json.date).toISOString()}>
-						{new Date(json.date).toISOString().slice(0, 10)}
-					</time>
-				{/if}
-				{#key data.slug}
-					<ReadCounter pageKey={data.slug} requireDepth />
-				{/key}
-			</div>
-		</header>
-		{#if isCodingCareerLaunch}
-			<BookLaunchCallout />
-		{/if}
+					{/if}
+					{#key data.slug}
+						<ReadCounter pageKey={data.slug} requireDepth />
+					{/key}
+				</div>
+			</header>
+			{#if isCodingCareerLaunch}
+				<BookLaunchCallout />
+			{/if}
 
-		{#if json.disclosure}
-			<p class="mt-4 text-sm text-gray-600 dark:text-gray-400">
-				<a
-					aria-label="What is my disclosure policy?"
-					target="_blank"
-					title="What is my disclosure policy?"
-					rel="noopener noreferrer"
-					href="https://swyx.io/digital-garden-tos/#2-epistemic-disclosure"
-					color="blue"
-				>
-					<span class="relative font-bold"
-						>Disclosure<svg
-							xmlns="http://www.w3.org/2000/svg"
-							width="1em"
-							height="1em"
-							class="ml-1 inline"
-							viewBox="0 0 24 24"
-							fill="none"
-							stroke="#999"
-							stroke-width="2"
-							stroke-linecap="round"
-							stroke-linejoin="round"
-						>
-							<circle cx="12" cy="12" r="10" />
-							<path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" />
-							<line x1="12" y1="17" x2="12" y2="17" />
-						</svg></span
-					></a
-				>: {json.disclosure}
-			</p>
-		{/if}
-		{@html json.content}
-	</article>
-{/key}
+			{#if json.disclosure}
+				<p class="mt-4 text-sm text-gray-600 dark:text-gray-400">
+					<a
+						aria-label="What is my disclosure policy?"
+						target="_blank"
+						title="What is my disclosure policy?"
+						rel="noopener noreferrer"
+						href="https://swyx.io/digital-garden-tos/#2-epistemic-disclosure"
+						color="blue"
+					>
+						<span class="relative font-bold"
+							>Disclosure<svg
+								xmlns="http://www.w3.org/2000/svg"
+								width="1em"
+								height="1em"
+								class="ml-1 inline"
+								viewBox="0 0 24 24"
+								fill="none"
+								stroke="#999"
+								stroke-width="2"
+								stroke-linecap="round"
+								stroke-linejoin="round"
+							>
+								<circle cx="12" cy="12" r="10" />
+								<path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" />
+								<line x1="12" y1="17" x2="12" y2="17" />
+							</svg></span
+						></a
+					>: {json.disclosure}
+				</p>
+			{/if}
+			{@html json.content}
+		</article>
+	{/key}
+</div>
 
 <div class="site-shell article-endmatter mb-12">
 	{#if json?.tags?.length}
@@ -276,21 +276,21 @@
 		margin-right: 0.4em;
 	}
 	@media (min-width: 1120px) {
-		article :global(:is(p, li):has(> .notebook-aside)) {
+		article:not(.has-contents) :global(:is(p, li):has(> .notebook-aside)) {
 			position: relative;
 		}
-		article :global(.notebook-aside) {
+		article:not(.has-contents) :global(.notebook-aside) {
 			position: absolute;
 			left: calc(100% + 2.25rem);
 			top: -0.65rem;
 			width: 9.5rem;
 			transform: rotate(4deg);
 		}
-		article :global(.notebook-aside)::before {
+		article:not(.has-contents) :global(.notebook-aside)::before {
 			display: block;
 			margin-bottom: 0.35rem;
 		}
-		article :global(.notebook-aside)::after {
+		article:not(.has-contents) :global(.notebook-aside)::after {
 			display: block;
 			content: '⤶';
 			font: 2rem/1 var(--font-body);
@@ -366,7 +366,7 @@
 		font-size: 0.875rem;
 	}
 
-	@media (min-width: 1040px) {
+	@media (1040px <= width < 1200px) {
 		.swyxcontent {
 			grid-template-columns:
 				[full-start] var(--full)
@@ -376,6 +376,40 @@
 				var(--popout) [popout-end]
 				var(--feature) [feature-end]
 				var(--full) [full-end];
+		}
+	}
+
+	/* Both margins start with the headline, then stay within the article as it scrolls. */
+	@media (min-width: 1200px) {
+		.article-layout {
+			display: grid;
+			grid-template-columns: 1fr var(--reading-max-width) 1fr;
+			column-gap: 2rem;
+			align-items: start;
+			padding-top: 1.75rem;
+		}
+		.article-layout > :global(.article-margin) {
+			--margin-top: min(2rem, 5vh);
+			--margin-height: calc(100dvh - var(--margin-top) - 5rem);
+			grid-row: 1;
+			position: sticky;
+			top: var(--margin-top);
+			width: 13rem;
+			max-height: var(--margin-height);
+		}
+		.article-layout > :global(.floating-toc) {
+			grid-column: 3;
+		}
+		.article-index-fallback {
+			grid-area: 1 / 1;
+		}
+		.swyxcontent {
+			grid-area: 1 / 2;
+			margin-top: 0;
+			/* Keep wide code and images clear of both menus. */
+			grid-template-columns:
+				[full-start feature-start popout-start content-start] minmax(0, 1fr)
+				[content-end popout-end feature-end full-end];
 		}
 	}
 
