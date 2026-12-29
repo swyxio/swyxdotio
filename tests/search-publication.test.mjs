@@ -114,20 +114,26 @@ test('publication skips Markdown, reuses immutable vectors and falls back across
 	assert.deepEqual(await semanticMatches(reused, platform, query.q), matches);
 	assert.equal((await warmEmbeddings(reused, platform.env)).remaining, 0);
 	assert.deepEqual(reads, []);
-	// A withdrawal can arrive at this edge before its generation marker does.
+	// Withdrawing an article can replicate in either order. No body
+	// or vector lookup is allowed until Ask sees a matching publication.
 	const { parseQuery } = await vite.ssrLoadModule('/src/lib/search-filters.ts');
-	values.set(
-		CONTENT_MANIFEST_KEY,
-		encodeContentManifest([{ ...posts[0], isPrivate: true }], generation())
-	);
-	const ask = await loadSearchCatalog(
-		fetch,
-		platform,
-		parseQuery('zebracorn'),
-		new Date(now - 61000).toISOString()
-	);
-	assert.ok(!ask.records.some((r) => r.url === '/sample'));
-	assert.deepEqual(reads, [CONTENT_MANIFEST_KEY]);
+	const { CONTENT_CACHE_GENERATION_KEY } = await load('content-manifest');
+	const ask = () => loadSearchCatalog(fetch, platform, parseQuery('zebracorn'));
+	const earlier = new Date(now - 61000).toISOString();
+	const withdrawn = encodeContentManifest([{ ...posts[0], isPrivate: true }], generation());
+	values.set(CONTENT_MANIFEST_KEY, withdrawn);
+	await assert.rejects(ask, /not synchronized/);
+	values.set(CONTENT_CACHE_GENERATION_KEY, earlier);
+	await assert.rejects(ask, /not synchronized/);
+	values.set(CONTENT_CACHE_GENERATION_KEY, generation());
+	values.set(CONTENT_MANIFEST_KEY, encodeContentManifest(posts, earlier));
+	await assert.rejects(ask, /not synchronized/);
+	assert.equal(reads.length, 6);
+	assert.deepEqual(new Set(reads), new Set([CONTENT_MANIFEST_KEY, CONTENT_CACHE_GENERATION_KEY]));
+	values.set(CONTENT_MANIFEST_KEY, withdrawn);
+	assert.ok(!(await ask()).records.some((r) => r.url === '/sample'));
+	values.set(CONTENT_MANIFEST_KEY, encodeContentManifest(posts, generation()));
+	assert.ok((await ask()).records.some((r) => r.url === '/sample'));
 	// Wrong generation, wrong digest, missing dependencies and corrupted matrix.
 	const next = projectionKey(generation());
 	values.set(next, manifest);

@@ -1,6 +1,6 @@
 import { hasEligibleWriting } from './search-retrieval.ts';
 import { resultKey, cachedSearch } from './search-cache.js';
-import { CONTENT_MANIFEST_MAX_AGE_MS } from '../content-manifest.js';
+import { CONTENT_MANIFEST_MAX_AGE_MS, readContentCacheGeneration } from '../content-manifest.js';
 import { projectionKey } from './search-publish.js';
 import { readProjection } from './search-snapshot.js';
 import { dev } from '$app/environment';
@@ -35,11 +35,19 @@ export async function loadSearchCatalog(
 	allowProjection = true
 ) {
 	const store = platform?.env?.CONTENT_MANIFEST;
-	// Ask can quote body text. Always check the live publication for withdrawals,
-	// even if the independent generation marker still points to a valid old index.
-	// This path must not displace the regular dialog's warm catalog.
+	// Ask can quote body text. Either KV key may propagate first. Refuse to
+	// quote anything until the independently read publication and marker agree.
+	// Keep the ordinary dialog catalog warm while checking the actual content.
 	if ('filters' in query) {
-		const items = await listAllContent(fetch, platform);
+		let observed = '';
+		const [items, marker] = await Promise.all([
+			listAllContent(fetch, platform, (key) => {
+				observed = key;
+			}),
+			readContentCacheGeneration(store)
+		]);
+		if (store && (!marker || observed !== marker))
+			throw new Error('Search publication is not synchronized');
 		const catalog = cachedSearchIndex(projectSearchCatalog(items, redirects), items);
 		if (hasEligibleWriting(catalog, query) && store && platform?.context)
 			await catalog.prepare(store, platform.context, !!query.text);
