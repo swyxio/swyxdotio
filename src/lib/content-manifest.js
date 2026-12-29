@@ -50,10 +50,10 @@ function waitForWriteRetry(attempt) {
  * @param {import('./types').ContentItem[]} blogposts
  * @returns {string}
  */
-export function encodeContentManifest(blogposts) {
+export function encodeContentManifest(blogposts, generatedAt = new Date().toISOString()) {
 	return JSON.stringify({
 		version: 1,
-		generatedAt: new Date().toISOString(),
+		generatedAt,
 		blogposts: blogposts.map((blogpost) => ({
 			...blogpost,
 			slug: assertBlogSlug(blogpost.slug)
@@ -133,8 +133,10 @@ export async function writeContentManifest(store, blogposts) {
 	if (!store) return false;
 	for (let attempt = 1; attempt <= CONTENT_MANIFEST_WRITE_MAX_ATTEMPTS; attempt++) {
 		try {
-			await store.put(CONTENT_MANIFEST_KEY, encodeContentManifest(blogposts));
-			await store.put(CONTENT_CACHE_GENERATION_KEY, new Date().toISOString());
+			// Both keys must identify the same publication even when KV replicates them separately.
+			const published = new Date().toISOString();
+			await store.put(CONTENT_MANIFEST_KEY, encodeContentManifest(blogposts, published));
+			await store.put(CONTENT_CACHE_GENERATION_KEY, published);
 			return true;
 		} catch (err) {
 			if (attempt === CONTENT_MANIFEST_WRITE_MAX_ATTEMPTS) throw err;

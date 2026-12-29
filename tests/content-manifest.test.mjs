@@ -43,6 +43,10 @@ test('content manifest reads and writes a KV-compatible store', async () => {
 	assert.equal(await writeContentManifest(store, blogposts), true);
 	assert.ok(values.has(CONTENT_MANIFEST_KEY));
 	assert.ok(values.has(CONTENT_CACHE_GENERATION_KEY));
+	assert.equal(
+		JSON.parse(values.get(CONTENT_MANIFEST_KEY)).generatedAt,
+		values.get(CONTENT_CACHE_GENERATION_KEY)
+	);
 	assert.deepEqual((await readContentManifest(store))?.blogposts, blogposts);
 	assert.equal(await readContentCacheGeneration(store), values.get(CONTENT_CACHE_GENERATION_KEY));
 });

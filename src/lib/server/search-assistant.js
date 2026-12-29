@@ -1,3 +1,4 @@
+import { readSearchJson } from './search-json.js';
 import { parseQuery, maxInput } from '../search-filters.ts';
 import { passagePreview, prepareAssistantSources } from './search-retrieval.ts';
 import { openAnswer, readAnswer, ASSISTANT_RESERVATION_MICROS } from './search-answer.js';
@@ -8,32 +9,7 @@ const encoder = new TextEncoder();
 export async function readAssistantQuestion(request) {
 	if (!(request.headers.get('content-type') || '').startsWith('application/json'))
 		throw new Error('content-type');
-	if (Number(request.headers.get('content-length') || 0) > 1024) throw new Error('body-size');
-	const reader = request.body?.getReader();
-	if (!reader) throw new Error('empty-body');
-	const chunks = [];
-	let bytes = 0;
-	try {
-		for (;;) {
-			const { value, done } = await reader.read();
-			if (done) break;
-			bytes += value.byteLength;
-			if (bytes > 1024) {
-				await reader.cancel();
-				throw new Error('body-size');
-			}
-			chunks.push(value);
-		}
-	} finally {
-		reader.releaseLock();
-	}
-	const body = new Uint8Array(bytes);
-	let offset = 0;
-	for (const chunk of chunks) {
-		body.set(chunk, offset);
-		offset += chunk.length;
-	}
-	const value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(body));
+	const value = await readSearchJson(request, 1024);
 	if (!value || typeof value.q !== 'string') throw new Error('question');
 	if (value.q.length > maxInput) throw new Error('question');
 	const query = parseQuery(value.q.trim());

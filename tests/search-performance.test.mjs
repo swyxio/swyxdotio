@@ -12,7 +12,7 @@ test('only public canonical requests share results, partitioned by code and publ
 	const key = resultKey(args, 'published', 'release');
 	assert.ok(key);
 	assert.equal(resultKey(parse('q=Shorter&type=article&limit=8'), 'published', 'release'), key);
-	assert.equal(resultKey({ ...args, limit: 20 }, 'published', 'release'), key);
+	assert.equal(resultKey({ ...args, limit: 20 }, 'published', 'release'), undefined);
 	assert.notEqual(resultKey(args, 'edited', 'release'), key);
 	assert.notEqual(resultKey(args, 'published', 'next'), key);
 	assert.equal(resultKey(args, undefined, 'release'), undefined);
@@ -33,7 +33,7 @@ test('only public canonical requests share results, partitioned by code and publ
 		assert.equal(resultKey(parse(query), 'published', 'release'), undefined, query);
 	}
 });
-test('one cached page preserves the top eight, counts and filters for the dialog', async () => {
+test('cached suggestions preserve the top eight, counts and filters for the dialog', async () => {
 	const values = new Map();
 	const store = { get: async (k) => values.get(k), put: async (k, v) => values.set(k, v) };
 	const tasks = [];
@@ -46,16 +46,18 @@ test('one cached page preserves the top eight, counts and filters for the dialog
 		total: 35,
 		results: Array.from({ length: params.limit }, (_, i) => ({ id: i }))
 	});
-	const first = await cachedSearch(store, key, context, args, retrieve);
+	await cachedSearch(store, key, context, args, retrieve, () => false);
+	assert.equal(tasks.length, 0, 'an older manifest cannot seed the new publication');
+	const first = await cachedSearch(store, key, context, args, retrieve, () => true);
 	assert.equal(first.cache, 'miss');
 	assert.equal(first.result.limit, 8);
 	assert.equal(first.result.results.length, 8);
 	await Promise.all(tasks);
-	const next = await cachedSearch(store, key, context, { ...args, limit: 20 }, () =>
+	const next = await cachedSearch(store, key, context, args, () =>
 		assert.fail('unexpected re-index')
 	);
 	assert.equal(next.cache, 'hit');
-	assert.equal(next.result.results.length, 20);
+	assert.equal(next.result.results.length, 8);
 	assert.equal(next.result.total, 35);
 	assert.deepEqual(next.result.results.slice(0, 8), first.result.results);
 	assert.equal(next.result.type, 'article');
@@ -149,7 +151,7 @@ test('reused rankings preserve the original spelling in the search field', async
 			JSON.stringify({
 				q: 'games',
 				total: 1,
-				limit: 20,
+				limit: 8,
 				type: 'all',
 				mode: 'hybrid',
 				results: [{ url: '/games' }]
@@ -160,4 +162,25 @@ test('reused rankings preserve the original spelling in the search field', async
 	);
 	assert.equal(cache, 'hit');
 	assert.equal(result.q, 'Games');
+});
+
+test('a chunked search metric is cancelled as soon as it crosses the byte limit', async () => {
+	const { readSearchJson } = await import('../src/lib/server/search-json.js');
+	let cancelled = false;
+	const body = new ReadableStream({
+		start(controller) {
+			controller.enqueue(new Uint8Array(320));
+			controller.enqueue(new Uint8Array(225));
+		},
+		cancel() {
+			cancelled = true;
+		}
+	});
+	const req = new Request('https://swyx.io/api/search/timing', {
+		method: 'POST',
+		body,
+		duplex: 'half'
+	});
+	await assert.rejects(readSearchJson(req, 512), /body-size/);
+	assert.equal(cancelled, true);
 });

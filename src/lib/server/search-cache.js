@@ -1,7 +1,7 @@
 import { caseName, publicSearchName, searchCases } from '../search-cases.js';
 
 /** @typedef {ReturnType<typeof import('./site-search.js').parseSearchParams>} Params */
-// Cache only canonical first-page requests for a finite public vocabulary. The
+// Cache only canonical dialog requests for a finite public vocabulary. The
 // browser always gets no-store. Never write free-form input, filters or errors to KV.
 /** @param {Params} params @param {string|undefined} generation @param {string|undefined} version */
 export function resultKey(params, generation, version) {
@@ -9,7 +9,7 @@ export function resultKey(params, generation, version) {
 		!generation ||
 		!version ||
 		params.page !== 1 ||
-		![8, 20].includes(params.limit) ||
+		params.limit !== 8 ||
 		params.scope !== 'all' ||
 		params.categories.length
 	)
@@ -24,10 +24,10 @@ export function resultKey(params, generation, version) {
 
 /** @typedef {ReturnType<typeof import('./site-search.js').searchCatalog>} Results */
 /** @param {NonNullable<App.Platform['env']>['CONTENT_MANIFEST']} store @param {string|undefined} key @param {App.Platform['context']} context
- * @param {Params} params @param {(params:Params)=>Promise<Results>} retrieve */
-export async function cachedSearch(store, key, context, params, retrieve) {
+ * @param {Params} params @param {(params:Params)=>Promise<Results>} retrieve @param {()=>boolean} [verified] */
+export async function cachedSearch(store, key, context, params, retrieve, verified = () => true) {
 	if (!key || !store || !context) return { result: await retrieve(params), cache: 'bypass' };
-	// Both views use the same ranking and facets. Reuse the first page for the dialog.
+	// Only the dialog reads shared suggestions. Full results and later pages rank together.
 	/** @type {Results | undefined} */
 	let page;
 	try {
@@ -38,7 +38,7 @@ export async function cachedSearch(store, key, context, params, retrieve) {
 			Array.isArray(value.results) &&
 			value.q === params.q.toLowerCase() &&
 			value.type === params.type &&
-			value.limit === 20
+			value.limit === 8
 		)
 			page = value;
 	} catch {
@@ -46,10 +46,10 @@ export async function cachedSearch(store, key, context, params, retrieve) {
 	}
 	const hit = !!page;
 	if (!page) {
-		page = await retrieve({ ...params, q: params.q.toLowerCase(), limit: 20 });
+		page = await retrieve({ ...params, q: params.q.toLowerCase() });
 		// A budget cap, provider timeout or missing index may give us lexical
 		// results. Don't let a temporary degradation displace hybrid ranking.
-		if (page.mode === 'hybrid' && page.total > 0) {
+		if (verified() && page.mode === 'hybrid' && page.total > 0) {
 			context.waitUntil(
 				store.put(key, JSON.stringify(page), { expirationTtl: 3600 }).catch(() => {})
 			);
@@ -59,8 +59,7 @@ export async function cachedSearch(store, key, context, params, retrieve) {
 		result: {
 			...page,
 			q: params.q,
-			limit: params.limit,
-			results: page.results.slice(0, params.limit)
+			limit: params.limit
 		},
 		cache: hit ? 'hit' : 'miss'
 	};

@@ -12,7 +12,7 @@ import {
 } from './site-search.js';
 const redirects = parseSearchRedirects(redirectSource);
 /** @typedef {ReturnType<typeof cachedSearchIndex>} Catalog */
-/** @type {{generation:string, until:number, value:Promise<Catalog>}|undefined} */
+/** @type {{generation:string, until:number, value:Promise<Catalog>, verified:boolean}|undefined} */
 let current;
 /** Public server-only catalog, shared by keyword search and the assistant.
  * @param {typeof globalThis.fetch} fetch @param {App.Platform | undefined} platform
@@ -22,10 +22,20 @@ export async function loadSearchCatalog(fetch, platform, query, generation) {
 	// The hook has already read the publication generation. Skip the 4 MB
 	// manifest and catalog projection while it still names the same content.
 	if (!generation || current?.generation !== generation || Date.now() >= current.until) {
-		const value = listAllContent(fetch, platform).then((items) =>
-			cachedSearchIndex(projectSearchCatalog(items, redirects), items)
-		);
-		current = { generation: generation ?? '', until: Date.now() + 60_000, value };
+		/** @type {string | undefined} */
+		let observed;
+		const value = listAllContent(fetch, platform, (key) => {
+			observed = key;
+		}).then((items) => {
+			if (current?.value === value) {
+				current.verified = !!generation && observed === generation;
+				// A new generation can reach this location ahead of the manifest.
+				// Return this request's live results, but don't retain the old catalog.
+				if (!current.verified) current.until = 0;
+			}
+			return cachedSearchIndex(projectSearchCatalog(items, redirects), items);
+		});
+		current = { generation: generation ?? '', until: Date.now() + 60_000, value, verified: false };
 		value.catch(() => {
 			if (current?.value === value) current = undefined;
 		});
@@ -59,7 +69,8 @@ export async function loadSiteSearch(fetch, platform, params, generation) {
 			const results = searchCatalog(catalog, page, await semantic);
 			if (!dev && page.terms.text) scheduleEmbeddingWarmup(catalog, platform);
 			return results;
-		}
+		},
+		() => current?.generation === generation && current?.verified === true
 	);
 	if (cache === 'hit') indexed = performance.now();
 	return {

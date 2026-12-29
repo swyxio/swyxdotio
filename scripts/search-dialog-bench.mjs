@@ -5,7 +5,7 @@ import { percentiles } from './search-monitor.mjs';
 
 // Replay the same six lookups per fresh dialog, measuring selectable and enriched
 // results separately. No cookies, third-party analytics or persistent browser profile.
-const base = process.env.SEARCH_BASE || 'https://swyx.io';
+const base = new URL(process.env.SEARCH_BASE || 'https://swyx.io').origin;
 const report = process.argv.includes('--posthog');
 if (report && base !== 'https://swyx.io') throw new Error('Only report production probes');
 const rounds = Number(process.env.SEARCH_ROUNDS || 5);
