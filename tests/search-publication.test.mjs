@@ -121,7 +121,14 @@ test('publication skips Markdown, reuses immutable vectors and falls back across
 	let sourceChecks = 0;
 	const source = async () => {
 		sourceChecks++;
-		return Response.json([]);
+		return Response.json([
+			{
+				title: 'Zebracorn',
+				user: { login: 'swyxio' },
+				created_at: generation(),
+				body: '---\nslug: sample\n---\n' + posts[0].content
+			}
+		]);
 	};
 	const ask = () => loadSearchCatalog(source, platform, parseQuery('zebracorn'));
 	const earlier = new Date(now - 61000).toISOString();
@@ -130,12 +137,16 @@ test('publication skips Markdown, reuses immutable vectors and falls back across
 	await assert.rejects(ask, /not synchronized/);
 	values.set(CONTENT_CACHE_GENERATION_KEY, earlier);
 	assert.ok(!(await ask()).records.some((r) => r.url === '/sample'));
+	await publishSearchIndex([{ ...posts[0], isPrivate: true }], store, generation());
+	reads.length = 0;
 	values.set(CONTENT_CACHE_GENERATION_KEY, generation());
 	values.set(CONTENT_MANIFEST_KEY, encodeContentManifest(posts, earlier));
 	assert.ok(!(await ask()).records.some((r) => r.url === '/sample'));
 	assert.equal(sourceChecks, 2);
-	assert.equal(reads.length, 6);
-	assert.deepEqual(new Set(reads), new Set([CONTENT_MANIFEST_KEY, CONTENT_CACHE_GENERATION_KEY]));
+	assert.deepEqual(
+		new Set(reads),
+		new Set([CONTENT_MANIFEST_KEY, CONTENT_CACHE_GENERATION_KEY, projectionKey(generation())])
+	);
 	values.set(CONTENT_MANIFEST_KEY, withdrawn);
 	assert.ok(!(await ask()).records.some((r) => r.url === '/sample'));
 	values.set(CONTENT_MANIFEST_KEY, encodeContentManifest(posts, generation()));

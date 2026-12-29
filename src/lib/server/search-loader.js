@@ -10,7 +10,7 @@ import {
 	scheduleEmbeddingWarmup
 } from './search-embeddings.js';
 import redirectSource from '../../../_redirects?raw';
-import { listAllContent, withSpeaking } from '../list-all-content.js';
+import { listAllContent } from '../list-all-content.js';
 import { fetchContentFromGithub } from '../content.js';
 import {
 	cachedSearchIndex,
@@ -48,10 +48,31 @@ export async function loadSearchCatalog(
 			readContentCacheGeneration(store)
 		]);
 		if (store && (!marker || !observed)) throw new Error('Search publication is not synchronized');
-		const items =
-			store && observed !== marker
-				? await withSpeaking(await fetchContentFromGithub(fetch))
-				: published;
+		let items = published;
+		if (store && marker && observed !== marker) {
+			// A stale source response must never resurrect a withdrawn or edited
+			// passage. Require the public copies to agree, including the marker’s
+			// projection when it has reached this location.
+			const [live, projection] = await Promise.all([
+				fetchContentFromGithub(fetch),
+				readProjection(store, projectionKey(marker))
+			]);
+			const visible =
+				projection &&
+				new Set(projection.records.filter((r) => r.type === 'article').map((r) => r.slug));
+			const confirmed = new Map(live.filter((p) => !p.isPrivate).map((p) => [p.slug, p]));
+			items = published.filter((p) => {
+				if (p.category === 'talk' || p.category === 'podcast') return true;
+				const current = confirmed.get(p.slug);
+				return (
+					!p.isPrivate &&
+					(!visible || visible.has(p.slug)) &&
+					current &&
+					p.title === current.title &&
+					p.content === current.content
+				);
+			});
+		}
 		const catalog = cachedSearchIndex(projectSearchCatalog(items, redirects), items);
 		if (hasEligibleWriting(catalog, query) && store && platform?.context)
 			await catalog.prepare(store, platform.context, !!query.text);

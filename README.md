@@ -541,7 +541,8 @@ After deployment:
   passage set. Missing vectors retain the per-hash lookup and bounded background warmup.
   Missing or expired projections fall back to the regular content loader. Ask checks the
   content manifest against the generation marker before quoting passages. If two publishers
-  leave different generations in KV, Ask verifies public writing directly with GitHub.
+  leave different generations in KV, Ask checks GitHub and uses only matching public writing
+  that the available publication records still allow.
   It returns 503 if it cannot verify the source.
   Bump the projection version in `search-publish.js` when projection rules change, and the
   relevant passage, lexical or matrix version when changing its format or inputs.
