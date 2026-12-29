@@ -11,7 +11,7 @@
 			<span class="feature-description">My most impactful essay, read by millions.</span>
 		</li>
 		<li>
-			<strong><a href="/create-luck">How to Create Luck</a></strong>
+			<strong><a href="/luck">How to Create Luck</a></strong>
 			<span class="feature-description">Luck is random, but creating luck is a skill.</span>
 		</li>
 		<li>

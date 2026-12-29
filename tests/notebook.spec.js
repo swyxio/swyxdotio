@@ -45,7 +45,7 @@ test('each row is a real link and focus previews the passage without loading art
 	expect(data).toEqual([]);
 	await rows.nth(1).focus();
 	await page.locator('.passage').click();
-	await expect(page).toHaveURL(base + '/create-luck#notebook-note');
+	await expect(page).toHaveURL(base + '/luck#notebook-note');
 	await expect(page.locator('#notebook-note')).toBeInViewport();
 	await expect(page.locator('.notebook-aside')).toHaveText(FEATURED_ESSAYS[1].note);
 	await page.goBack();

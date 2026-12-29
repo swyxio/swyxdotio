@@ -2,13 +2,7 @@
 	import { resolve } from '$app/paths';
 	import { featuredEssay } from '$lib/featured-essays';
 	import { onMount } from 'svelte';
-	const letters = [
-		'upload',
-		'part-time-creator-manifesto',
-		'create-luck',
-		'cloudflare-go',
-		'sg-guide'
-	]
+	const letters = ['upload', 'part-time-creator-manifesto', 'luck', 'cloudflare-go', 'sg-guide']
 		.map(featuredEssay)
 		.filter((essay) => essay !== undefined);
 	let index = 0;

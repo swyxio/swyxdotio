@@ -4,7 +4,7 @@
 	"cases": [
 		{
 			"question": "How can I increase the chances of lucky breaks?",
-			"target": "/create-luck#luck-surface-area",
+			"target": "/luck#luck-surface-area",
 			"rewrite": "How to Create Luck",
 			"maxRank": 2,
 			"hits": [
@@ -88,7 +88,7 @@
 		},
 		{
 			"question": "How can I make serendipity more likely?",
-			"target": "/create-luck#luck-surface-area",
+			"target": "/luck#luck-surface-area",
 			"rewrite": "serendipity",
 			"maxRank": null,
 			"hits": [

@@ -449,7 +449,7 @@ const COHORT_HISTORICAL_READ_ESTIMATES = Object.freeze({
 /** @type {Readonly<Record<string, number>>} */
 const EDITORIAL_HISTORICAL_READ_ESTIMATES = Object.freeze({
 	'learn-in-public': 10_000_000,
-	'create-luck': 1_500_000,
+	luck: 1_500_000,
 	'cloudflare-go': 750_000,
 	'js-third-age': 625_000,
 	'css-100-bytes': 500_000,

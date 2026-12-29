@@ -24,16 +24,26 @@ export function publicPageKeyForPath(pathname) {
 }
 
 /**
- * Resolve a finite storage key. Article slugs must exist in the persisted
+ * Resolve a public page or article key. Article slugs must exist in the persisted
  * public manifest so callers cannot create attacker-controlled D1 rows.
  * @param {import('./content-manifest').ContentManifest | null} manifest
  * @param {string} requestedKey
  */
-export function resolveReadCounterKey(manifest, requestedKey) {
+export function resolvePublicPageKey(manifest, requestedKey) {
 	if (Object.hasOwn(PAGE_SOCIAL_CARDS, requestedKey)) return `page:${requestedKey}`;
 	if (!isBlogSlug(requestedKey) || !manifest) return null;
 	const article = manifest.blogposts.find((item) => item.slug === requestedKey && !item.isPrivate);
 	return article ? `article:${requestedKey}` : null;
+}
+
+/**
+ * Keep sampled reads on the original D1 row when an essay moves.
+ * @param {import('./content-manifest').ContentManifest | null} manifest
+ * @param {string} requestedKey
+ */
+export function resolveReadCounterKey(manifest, requestedKey) {
+	const key = resolvePublicPageKey(manifest, requestedKey);
+	return key === 'article:luck' ? 'article:create-luck' : key;
 }
 
 /** @param {string} requestedKey */

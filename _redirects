@@ -20,8 +20,14 @@
 /writing/no-controlled-dom /no-controlled-forms 301
 /writing/prerecording_talks /prerecording-talks 301
 /prerecording_talks /prerecording-talks 301
-/create_luck /create-luck 301
-
+/create-luck /luck 301
+/create-luck/ /luck 301
+/create_luck /luck 301
+/create_luck/ /luck 301
+/writing/create-luck /luck 301
+/writing/create-luck/ /luck 301
+/writing/create_luck /luck 301
+/writing/create_luck/ /luck 301
 
 /talks /ideas?show=Talk 301
 /writing /ideas?show=Essay 301

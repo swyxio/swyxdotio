@@ -12,7 +12,7 @@ export const DRAW_ESSAY_REFERENCES = [
 	},
 	{
 		title: 'How to Create Luck',
-		url: 'https://swyx.io/create-luck',
+		url: 'https://swyx.io/luck',
 		lesson: 'Directly label conceptual axes; whitespace and category color explain the distinction.'
 	},
 	{
