@@ -27,17 +27,16 @@
 	$: parsed = parseQuery(query, vocabulary);
 	$: type = parsed.filters.type;
 	$: url = '/search?' + parsed.params;
-	$: update(parsed, composing);
+	$: searchable = !parsed.error && (parsed.tokens.length > 0 || parsed.q.length >= 2);
+	$: update(parsed, composing, searchable);
 	$: common = parsed.tokens.length ? [] : commonMatches(parsed.q, type);
-	$: catalogMatches =
-		!parsed.error && (parsed.tokens.length > 0 || parsed.q.length >= 2) && !loading && !failed;
 	$: quick = composing || (!loading && !failed) ? [] : matchTitles(titles, parsed);
 	$: fallback = failed && !quick.length;
 	$: suggestions = fallback
 		? COMMON_DESTINATIONS
 		: loading || failed
 			? quick
-			: catalogMatches
+			: searchable
 				? results
 				: common;
 	$: selected = selectedId
@@ -45,7 +44,7 @@
 		: fallback
 			? -1
 			: 0;
-	function update(search: ParsedQuery, isComposing: boolean) {
+	function update(search: ParsedQuery, isComposing: boolean, shouldSearch: boolean) {
 		clearTimeout(timer);
 		request?.abort();
 		revision++;
@@ -53,7 +52,7 @@
 		total = 0;
 		selectedId = '';
 		failed = false;
-		loading = !search.error && (search.tokens.length > 0 || search.q.length >= 2);
+		loading = shouldSearch;
 		if (resultArea) resultArea.scrollTop = 0;
 		if (!loading || isComposing) return;
 		const version = revision;
@@ -194,7 +193,7 @@
 				Edit the filter to continue.
 			{:else if loading}
 				{quick.length ? 'Title matches · Searching full text…' : 'Searching the catalog…'}
-			{:else if catalogMatches}
+			{:else if searchable}
 				{total} catalog {total === 1 ? 'match' : 'matches'}
 			{:else}
 				Common destinations
@@ -203,7 +202,7 @@
 		<div
 			id="site-search-options"
 			role="listbox"
-			aria-label={catalogMatches || quick.length ? 'Search results' : 'Common destinations'}
+			aria-label={searchable && !fallback ? 'Search results' : 'Common destinations'}
 		>
 			{#each suggestions as result, i (result.id)}
 				<a
@@ -228,14 +227,13 @@
 				</a>
 			{/each}
 		</div>
-		{#if catalogMatches && !results.length}<p class="search-empty">
-				No matches. Try a broader phrase or another content type.
-			</p>{/if}
-		{#if !parsed.error && !catalogMatches && !suggestions.length && !loading && !failed}<p
-				class="search-empty"
-			>
-				Type at least two characters to search this content type.
-			</p>{/if}
+		{#if !parsed.error && !loading && !failed && !suggestions.length}
+			<p class="search-empty">
+				{searchable
+					? 'No matches. Try a broader phrase or another content type.'
+					: 'Type at least two characters to search this content type.'}
+			</p>
+		{/if}
 	</div>
 	<div class="search-bottom">
 		<span class="keyboard-help">↑ ↓ to browse · Enter to open · Esc to close</span>
