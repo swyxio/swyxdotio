@@ -101,7 +101,9 @@ function comparisonParts(text: string) {
 		) ?? text.match(/^(.+?)\s+(?:versus|vs\.?)\s+([^?!\n]+)/i);
 	// Keep decimal points and dotted names. A later sentence is an instruction,
 	// not another release constraint on the final article.
-	return comparison ? [comparison[1], comparison[2].split(/\.(?=\s|$)/u, 1)[0]] : [text];
+	return comparison
+		? [comparison[1], comparison[2].split(/(?<!\b\p{L}\.\p{L})\.(?=\s|$)/u, 1)[0]]
+		: [text];
 }
 
 // Prefer the longest non-overlapping titles, in reading order. When only one
@@ -150,6 +152,7 @@ const versionContext = new Set([
 	'changes',
 	'new',
 	'explain',
+	'summarize',
 	'about',
 	'support',
 	'versus',
@@ -166,11 +169,12 @@ function subjectRequirements(catalog: Catalog, text: string) {
 			words[i + 1]
 		].filter((term) => term && !versionContext.has(term) && !/^\d/.test(term));
 		// Resolve ambiguous neighbors ("Summarize 3.0 Software") using published
-		// titles. Avoid turning an arbitrary instruction into a mandatory term.
+		// titles. Otherwise retain the conventional product-first reading,
+		// even if that product is missing from the catalog ("Ruby 3.0 add").
 		const product =
 			choices.length < 2
 				? choices[0]
-				: choices.find((term) =>
+				: (choices.find((term) =>
 						catalog.records.some((record) => {
 							if (record.type !== 'article') return false;
 							const title = searchWords(normalizeSearch(record.title));
@@ -178,7 +182,7 @@ function subjectRequirements(catalog: Catalog, text: string) {
 								(t, j) => t === word && (title[j - 1] === term || title[j + 1] === term)
 							);
 						})
-					);
+					) ?? choices[0]);
 		if (product && !required.includes(product)) required.push(product);
 	}
 	return required;
