@@ -63,10 +63,9 @@
 	}
 	/** @param {string} name @param {string} parent */
 	async function compose(name, parent) {
-		if (!draft && !pending && !replyTo) {
-			replyTo = parent;
-			if (name) draft = '@' + name + ' ';
-		}
+		// A deliberate reply changes the target, never the text of an existing draft.
+		if (parent && !pending) replyTo = parent;
+		else if (name && !draft && !pending && !replyTo) draft = '@' + name + ' ';
 		if (collapsed) await openChat();
 		else if (showReaders) await toggleReaders();
 		composer?.focus({ preventScroll: true });
@@ -180,9 +179,38 @@
 	}
 
 	let quickMessages = starters('', '');
-	$: promptPage = presence.pageKey;
-	$: if (ready && !collapsed && !showReaders && !draft && promptPage !== undefined)
-		quickMessages = pageStarters();
+	// The same TOC tracks the active heading on scroll. Observe it only
+	// while the suggestion buttons are actually on screen.
+	/** @param {HTMLElement} node @param {string|null} pageKey */
+	function watchSection(node, pageKey) {
+		/** @type {MutationObserver | undefined} */
+		let observer;
+		function refresh() {
+			quickMessages = pageStarters();
+		}
+		function observe() {
+			observer?.disconnect();
+			refresh();
+			const toc = node.ownerDocument.querySelector('.floating-toc');
+			if (!toc) return;
+			observer = new MutationObserver(refresh);
+			observer.observe(toc, {
+				subtree: true,
+				attributes: true,
+				attributeFilter: ['aria-current'],
+				childList: true
+			});
+		}
+		observe();
+		return {
+			/** @param {string|null} next */ update(next) {
+				if (next === pageKey) return;
+				pageKey = next;
+				observe();
+			},
+			destroy: () => observer?.disconnect()
+		};
+	}
 	let reconnectAttempt = 0;
 	let reconnectTimer = 0;
 	let expiryTimer = 0;
@@ -923,6 +951,7 @@
 		<section
 			id="live-chat"
 			class="chat"
+			style:--chat-height={geometry.height + 'px'}
 			class:chat-rail={geometry.width >= 500 && geometry.height >= 350}
 			class:chat-compact={geometry.height < 350}
 			class:chat-tiny={geometry.height < 260}
@@ -1351,7 +1380,12 @@
 								>
 							</div>
 						{:else if !draft}
-							<div class="quick-messages" role="group" aria-label="Quick messages">
+							<div
+								use:watchSection={presence.pageKey}
+								class="quick-messages"
+								role="group"
+								aria-label="Quick messages"
+							>
 								{#each quickMessages as message (message.label)}
 									<button
 										type="button"
@@ -1476,7 +1510,7 @@
 		min-height: 32px;
 	}
 	.chat-notice-menu {
-		max-height: min(17rem, calc(100% - 3.5rem));
+		max-height: min(17rem, calc(var(--chat-height) - 3.5rem));
 		overflow: auto;
 	}
 

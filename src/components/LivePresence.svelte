@@ -33,6 +33,8 @@
 	/** @type {string} */
 	export let nick = '';
 	export let ownerToken = '';
+	// Preserve the signed host's original deadline through in-tab navigation.
+	export let hostingUntil = 0;
 	/** @type {number} */
 	export let admissionRate = 1;
 	const dispatch = createEventDispatcher();
@@ -64,6 +66,7 @@
 	}
 	/** @param {boolean} open */
 	export function setOffice(open) {
+		if (!open) hostingUntil = 0;
 		if (ownerToken) send(JSON.stringify([1, 'a', open]));
 	}
 
@@ -360,6 +363,7 @@
 		if (!frame) return;
 		if (frame.type === 'social') previewKey = frame.key;
 		else if (frame.type === 'office') {
+			if (frame.id === selfId) hostingUntil = frame.until;
 			const remaining = frame.until - Date.now();
 			if (remaining <= 0) {
 				if (frame.id === hostId) clearOffice();
@@ -380,6 +384,14 @@
 			else sitePages.delete(frame.key);
 		} else if (frame.type === 'siteReader') {
 			siteReaders = new SvelteMap(siteReaders).set(frame.id, { key: frame.key, nick: frame.nick });
+			// Resume only after this new socket has been verified by the Worker.
+			if (
+				frame.id === selfId &&
+				frame.nick === OWNER_NICK &&
+				hostingUntil > Date.now() &&
+				ownerToken
+			)
+				send(JSON.stringify([1, 'a', true, hostingUntil]));
 		} else if (frame.type === 'siteReaderLeave') {
 			siteReaders = new SvelteMap(siteReaders);
 			siteReaders.delete(frame.id);

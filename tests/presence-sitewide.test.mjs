@@ -637,6 +637,12 @@ test('only verified office hours reach readers and disappear on expiry', async (
 				officeUntil <= Date.now() + 30 * 60_000
 		);
 		assert.deepEqual(framesOf(guest, 'a'), [[1, 'a', id, officeUntil]]);
+		const resumed = await connect('page:about');
+		room.webSocketMessage(resumed, JSON.stringify([1, 'o', issueOwnerToken(env, 'fixture')]));
+		room.webSocketMessage(resumed, JSON.stringify([1, 'a', true, officeUntil]));
+		assert.equal(resumed.deserializeAttachment().officeUntil, officeUntil);
+		room.webSocketMessage(resumed, JSON.stringify([1, 'a', false]));
+		assert.equal(resumed.deserializeAttachment().officeUntil, 0);
 		const late = await connect('page:about');
 		assert.deepEqual(framesOf(late, 'a'), [[1, 'a', id, officeUntil]]);
 		host.serializeAttachment({ ...host.deserializeAttachment(), officeUntil: Date.now() - 1 });

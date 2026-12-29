@@ -690,8 +690,28 @@ test('declining the offer keeps permission untouched across reloads', async ({ p
 	await expect(page.locator('.alert-offer')).toHaveCount(0);
 	expect(await page.evaluate(() => sessionStorage.getItem('requested'))).toBeNull();
 	await page.locator('.chat-notice summary').click();
+	const options = page.locator('.chat-notice-menu');
+	await expect(options).toBeInViewport();
+	expect(await options.evaluate((node) => node.clientHeight)).toBeGreaterThan(110);
 	await page.locator('.chat-notice-menu input[type=checkbox]').first().click();
 	await expect.poll(() => page.evaluate(() => sessionStorage.getItem('requested'))).toBe('yes');
 	await expect(page.getByText(/Direct reply alerts while/)).toHaveCount(0);
 	await expect(composer).toBeEnabled();
+});
+
+test('the active heading replaces the previous prompt as the reader scrolls', async ({
+	context,
+	page
+}) => {
+	await mockChat(context);
+	await page.goto(baseUrl + '/america250');
+	await page.locator('.chat-launcher button').last().click();
+	const next = page.locator('.floating-toc a').nth(1);
+	const name = (await next.textContent())?.trim();
+	if (!name) throw Error('Article has no second heading');
+	await next.click();
+	await expect(next).toHaveAttribute('aria-current', 'location');
+	await expect
+		.poll(() => page.locator('.quick-messages button').last().getAttribute('title'))
+		.toContain(name);
 });

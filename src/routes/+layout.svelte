@@ -33,6 +33,8 @@
 	let chatCollapsed = true;
 	let nick = '';
 	let ownerToken = '';
+	let hostingUntil = 0;
+	$: if (!ownerToken || presence.hidden) hostingUntil = 0;
 	/** @type {LiveChat | undefined} */
 	let liveChat;
 	/** @type {LivePresence | undefined} */
@@ -134,6 +136,7 @@
 				{#key presencePageKey}
 					<LivePresence
 						bind:this={livePresence}
+						bind:hostingUntil
 						pageKey={presencePageKey}
 						{nick}
 						{ownerToken}

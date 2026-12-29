@@ -19,6 +19,9 @@
 	let alone = false;
 	let lastKey = '';
 	let waved = false;
+	let lastWaveTo = '';
+	let waveUntil = 0;
+	let returned = false;
 	let waitForWave = false;
 	/** @param {import('$lib/presence-client').PresenceSummary} state */
 	function update(state) {
@@ -63,6 +66,7 @@
 	}
 	/** @param {Invite} next @param {number} duration */
 	function present(next, duration) {
+		const returning = next.kind === 'hello' && next.id === lastWaveTo && Date.now() < waveUntil;
 		if (next.kind !== 'meet') {
 			if (current && !timer) return;
 			if (
@@ -72,15 +76,16 @@
 				presence.hidden ||
 				!presence.connected ||
 				current?.kind === 'meet' ||
-				Date.now() < cooldown
+				(Date.now() < cooldown && !returning)
 			)
 				return;
 			if (next.kind === 'preview' && current?.kind === 'hello') return;
 			if (next.kind !== 'join') cooldown = Date.now() + 30_000;
 		}
 		clear();
+		returned = returning;
 		current = next;
-		waved = false;
+		waved = returned;
 		waitForWave = false;
 		if (duration) timer = window.setTimeout(clear, duration);
 	}
@@ -101,6 +106,10 @@
 			const sender = presence.pages
 				.find((p) => p.key === presence.pageKey)
 				?.readers.find((r) => r.id === frame.id);
+			if (sender && frame.id === lastWaveTo && Date.now() < waveUntil && current?.id === frame.id) {
+				returned = true;
+				return;
+			}
 			if (sender)
 				present({ kind: 'hello', id: frame.id, nick: sender.nick, text: 'waved at you' }, 12000);
 		}
@@ -109,6 +118,10 @@
 		if (!current) return;
 		waved = greet(current.id);
 		waitForWave = !waved;
+		if (waved) {
+			lastWaveTo = current.id;
+			waveUntil = Date.now() + 60_000;
+		}
 	}
 	function start() {
 		if (!current) return;
@@ -142,7 +155,9 @@
 			{#if current.kind === 'join'}Someone’s reading with you.
 			{:else}
 				<strong class:owner={current.nick === OWNER_NICK}>{current.nick}</strong>
-				{#if current.kind === 'preview'}
+				{#if returned}
+					waved back 👋
+				{:else if current.kind === 'preview'}
 					· {current.text}
 				{:else if current.kind === 'hello'}
 					waved at you 👋

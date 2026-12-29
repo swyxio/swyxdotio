@@ -1133,6 +1133,7 @@ test('tapping a shared reader makes a targeted wave possible and never sends the
 		await page.getByRole('button', { name: 'Wave', exact: true }).click();
 		await expect(mobile.locator('.invitation')).toContainText('Eve waved at you');
 		await mobile.getByRole('button', { name: 'Wave back' }).tap();
+		await expect(page.locator('.invitation')).toContainText('waved back');
 		await mobile.locator('.invitation .options button').nth(1).tap();
 		await expect(mobile.locator('.chat-form textarea')).toHaveValue('@Eve ');
 		await expect(mobile.locator('.chat-log .chat-nick')).toHaveCount(0);
@@ -1157,9 +1158,13 @@ test('previews can be retracted and reply actions only prepare a public draft', 
 	await expect(page.locator('.invitation')).toHaveCount(0);
 	await page.reload();
 	await expect(page.locator('.chat-launcher')).toContainText('0 readers', { timeout: 12000 });
+	// Keep a real draft across collapse and deliberately switch it to the preview.
+	await page.locator('.chat-launcher button').last().click();
+	await page.locator('.chat-form textarea').fill('Keep these words');
+	await page.locator('.chat-launcher button').last().click();
 	reader.signal([1, 'v', id, 'Ada', 'Which section?']);
 	await page.getByRole('button', { name: 'Reply in chat' }).click();
 	await expect(page.locator('.reply-draft')).toContainText('Which section?');
-	await expect(page.locator('.chat-form textarea')).toHaveValue('');
+	await expect(page.locator('.chat-form textarea')).toHaveValue('Keep these words');
 	await expect(page.locator('.chat-form textarea')).toBeFocused();
 });

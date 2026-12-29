@@ -125,8 +125,11 @@ export function parsePresenceClientFrame(raw) {
 		/^[a-f0-9]{8}$/.test(frame[2])
 	)
 		return { type: 'hello', target: frame[2] };
-	if (frame[1] === 'a' && frame.length === 3 && typeof frame[2] === 'boolean')
-		return { type: 'office', open: frame[2] };
+	if (frame[1] === 'a' && typeof frame[2] === 'boolean') {
+		if (frame.length === 3) return { type: 'office', open: frame[2] };
+		if (frame.length === 4 && frame[2] && Number.isSafeInteger(frame[3]) && frame[3] > 0)
+			return { type: 'office', open: true, until: frame[3] };
+	}
 
 	if (frame[1] === 'r') {
 		if (frame.length !== 3 || !PRESENCE_REACTIONS.includes(frame[2])) return null;

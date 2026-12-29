@@ -435,8 +435,11 @@ export class PresenceRoom {
 			const now = Date.now();
 			if (!peer.social || !peer.owner || !(peer.ownerUntil > now)) return;
 			if (message.open && (peer.officeUntil > now || now - (peer.officeAt || 0) < 60_000)) return;
+			if (message.until && message.until <= now) return;
 			if (message.open) peer.officeAt = now;
-			peer.officeUntil = message.open ? Math.min(now + 30 * 60_000, peer.ownerUntil) : 0;
+			peer.officeUntil = message.open
+				? Math.min(now + 30 * 60_000, peer.ownerUntil, message.until ?? Infinity)
+				: 0;
 			socket.serializeAttachment(peer);
 			if (peer.officeUntil) this.ctx.waitUntil(this.scheduleExpiry(peer.officeUntil));
 			this.announceOffice(peer);
