@@ -51,10 +51,9 @@
 		])
 	};
 	let currentData = data;
-	let navigationStart = 0;
 	afterNavigate(() => {
 		if (!data.q && !activeFilters) return;
-		const measurement = measureSearch(data, 'results', navigationStart);
+		const measurement = measureSearch(data, 'results');
 		if (data.results.length) measurement.visible();
 		measurement.finish(
 			data.unavailable ? 'error' : data.total ? 'ok' : 'empty',
@@ -65,7 +64,6 @@
 	});
 	let navigationDraft: string | null = null;
 	beforeNavigate(() => {
-		navigationStart = performance.now();
 		navigationDraft = query;
 	});
 	$: if (data !== currentData) {

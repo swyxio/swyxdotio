@@ -10,8 +10,14 @@
 	import SelectionShare from '../components/SelectionShare.svelte';
 	import { env } from '$env/dynamic/public';
 	import { page } from '$app/stores';
+	import { beforeNavigate } from '$app/navigation';
+	import { startResultsTimer } from '$lib/search-timing';
 	import { publicPageKeyForPath } from '$lib/read-counter';
 	import { MY_TWITTER_HANDLE, MY_YOUTUBE, REPO_URL, SITE_TITLE } from '$lib/siteConfig';
+
+	beforeNavigate(({ to }) => {
+		if (to?.route.id === '/search') startResultsTimer();
+	});
 
 	$: publicPageKey = $page.status === 200 ? publicPageKeyForPath($page.url.pathname) : null;
 	$: presencePageKey =

@@ -569,3 +569,28 @@ test('dialog reports only completed anonymous queries and reuses a recent list',
 	expect(events[2].cache).toBe('memory');
 	expect(searches).toBe(2);
 });
+
+test('opening all results excludes time spent reading the previous page', async ({ page }) => {
+	await page.goto('/');
+	/** @type {{name: string, duration: number}[]} */
+	const metrics = [];
+	await page.route('**/api/search/timing', async (route) => {
+		const event = route.request().postDataJSON();
+		if (event.surface === 'results') metrics.push(event);
+		await route.fulfill({ status: 204 });
+	});
+	await page.keyboard.press('Control+k');
+	await page.locator('#site-search').fill('shorter type:article ');
+	await expect(page.locator('.all-results')).toBeVisible();
+	// Compare the reported duration with the actual navigation window. A slow test
+	// runner must not break the assertion, and time spent on the home page must not count.
+	await page.waitForFunction(() => performance.now() > 500);
+	const start = await page.evaluate(() => performance.now());
+	await page.locator('.all-results').click();
+	await expect(page.locator('#full-search')).toHaveValue('shorter type:article');
+	await expect.poll(() => metrics.length).toBe(1);
+	const end = await page.evaluate(() => performance.now());
+	expect(metrics[0].name).toBe('shorter type:article');
+	expect(metrics[0].duration).toBeGreaterThan(0);
+	expect(metrics[0].duration).toBeLessThanOrEqual(end - start + 1);
+});
