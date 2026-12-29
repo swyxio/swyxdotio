@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 
 test.beforeEach(async ({ page }) => {
 	await page.goto('/search');
-	await expect(page.locator('form[role=search] input[type=hidden][name=q]')).toBeAttached();
+	await expect(page.locator('#notebook-search input[type=hidden][name=q]')).toBeAttached();
 });
 
 test('dialog completes keywords and values, then hands navigation back to results', async ({
@@ -393,7 +393,9 @@ test('closing an answer returns focus to Ask without changing results', async ({
 	expect(await results.locator('a').allTextContents()).toEqual(titles);
 });
 test('known writing opens while the full search is still pending', async ({ page }) => {
-	const titles = page.waitForResponse('**/api/search/titles');
+	// Idle loading may already have completed. Check the public wire format
+	// separately from the browser assertion that no body response is needed.
+	const titles = await page.request.get('/api/search/titles');
 	let release = () => {};
 	const stalled = new Promise((resolve) => {
 		release = () => resolve(undefined);
@@ -406,7 +408,7 @@ test('known writing opens while the full search is still pending', async ({ page
 	const input = page.locator('#site-search');
 	const first = page.locator('.search-result').first();
 	try {
-		const index = await (await titles).json();
+		const index = await titles.json();
 		const article = index.find((/** @type {{url:string}} */ item) => item.url === '/shorter');
 		expect(article.title).toContain('shorter');
 		expect(Object.keys(article).sort()).toEqual([
@@ -454,6 +456,8 @@ test('a delayed full search keeps keyboard selection and the article link', asyn
 		}
 	];
 	await page.route('**/api/search/titles', (route) => route.fulfill({ json: titles }));
+	await page.reload();
+	await expect(page.locator('#notebook-search input[type=hidden][name=q]')).toBeAttached();
 	let release = () => {};
 	const stalled = new Promise((resolve) => {
 		release = () => resolve(undefined);
@@ -480,6 +484,8 @@ test('a delayed full search keeps keyboard selection and the article link', asyn
 
 test('a title lookup failure leaves full-text search available', async ({ page }) => {
 	await page.route('**/api/search/titles', (route) => route.abort());
+	await page.reload();
+	await expect(page.locator('#notebook-search input[type=hidden][name=q]')).toBeAttached();
 	await page.route('**/api/search?*', (route) =>
 		route.fulfill({
 			json: {
@@ -576,10 +582,10 @@ test('opening all results excludes time spent reading the previous page', async 
 	const metrics = [];
 	await page.route('**/api/search/timing', async (route) => {
 		const event = route.request().postDataJSON();
-		if (event.surface === 'results') metrics.push(event);
+		if (event.surface === 'results' && !event.kind) metrics.push(event);
 		await route.fulfill({ status: 204 });
 	});
-	await page.keyboard.press('Control+k');
+	await page.locator('.search-trigger').click();
 	await page.locator('#site-search').fill('shorter type:article ');
 	await expect(page.locator('.all-results')).toBeVisible();
 	// Compare the reported duration with the actual navigation window. A slow test
@@ -593,4 +599,105 @@ test('opening all results excludes time spent reading the previous page', async 
 	expect(metrics[0].name).toBe('shorter type:article');
 	expect(metrics[0].duration).toBeGreaterThan(0);
 	expect(metrics[0].duration).toBeLessThanOrEqual(end - start + 1);
+});
+
+test('idle loading allows a version lookup offline on first open and reopen', async ({
+	context
+}) => {
+	// Separate page so a request from the shared initial navigation can't race the fixture.
+	const page = await context.newPage();
+	const entries = ['6.2', '6.3', '6.30'].map((v, i) => ({
+		title: 'GPT-' + v + ' Astra',
+		id: 'article:/release-' + i,
+		url: '/release-' + i,
+		year: '2026',
+		date: '2026-06-15',
+		type: 'article',
+		source: 'swyx.io',
+		tags: []
+	}));
+	await page.route('**/api/search?*', (route) => route.abort());
+	let requests = 0;
+	await page.route('**/api/search/titles', (route) => {
+		requests++;
+		return route.fulfill({ json: entries });
+	});
+	// Warming must finish before the reader signals search intent.
+	const warmed = page.waitForResponse('**/api/search/titles').then((r) => r.finished());
+	await page.goto('/search');
+	await warmed;
+	await expect(page.locator('#notebook-search input[type=hidden][name=q]')).toBeAttached();
+	const input = page.locator('#site-search');
+	await page.keyboard.press('Control+k');
+	await input.fill('6.3 astra');
+	await expect(page.getByRole('option', { name: /GPT-6.3/ })).toHaveAttribute('href', '/release-1');
+	await expect(page.locator('.search-result')).toHaveCount(1);
+	await input.press('Escape');
+	await expect(input).toHaveCount(0);
+	await page.route('**/api/search/titles', (route) => route.abort());
+	await page.keyboard.press('Control+k');
+	await input.fill('6.3 astra type:article ');
+	await expect(page.locator('.search-result').first()).toHaveAttribute('href', '/release-1');
+	await input.press('ArrowDown');
+	await expect(page.locator('.search-result').first()).toHaveAttribute('aria-selected', 'true');
+	expect(requests).toBe(1);
+});
+test('date order is shareable, preserves the current query and filters and resets pagination', async ({
+	page
+}) => {
+	/** @type {unknown[]} */
+	const searches = [];
+	/** @type {string[]} */
+	const errors = [];
+	page.on('pageerror', (error) => errors.push(error.message));
+	await page.route('**/api/search/timing', async (route) => {
+		const event = route.request().postDataJSON();
+		if (event.kind === 'lookup') searches.push(event);
+		await route.fulfill({ status: 204 });
+	});
+	await page.goto('/search?q=react&type=article&page=2');
+	await expect(page.locator('#notebook-search input[type=hidden][name=q]')).toBeAttached();
+	const sort = page.getByRole('combobox', { name: 'Sort by' });
+	await sort.selectOption('newest');
+	await expect(page).toHaveURL(/sort=newest/);
+	await expect(page.locator('#notebook-search input[type=hidden][name=q]')).toBeAttached();
+	const params = new URL(page.url()).searchParams;
+	expect(params.get('q')).toBe('react');
+	expect(params.get('type')).toBe('article');
+	expect(params.has('page')).toBe(false);
+	const years = await page.locator('.complete-results .meta').allTextContents();
+	const dated = years.map((s) => Number(s.match(/\d{4}/)?.[0])).filter(Boolean);
+	expect(dated.length).toBeGreaterThan(1);
+	expect(dated).toEqual([...dated].sort((a, b) => b - a));
+	const next = page.getByRole('link', { name: /Next →/ });
+	if (await next.count()) await expect(next).toHaveAttribute('href', /sort=newest/);
+	await sort.selectOption('oldest');
+	await expect(page).toHaveURL(/sort=oldest/);
+	await expect(page.locator('#notebook-search input[type=hidden][name=q]')).toBeAttached();
+	await page.goBack();
+	await expect(sort).toHaveValue('newest');
+	expect(searches).toHaveLength(0);
+	expect(errors).toEqual([]);
+});
+
+test('the dialog sends one public group on activation without the raw query', async ({ page }) => {
+	/** @type {unknown[]} */
+	const lookups = [];
+	await page.route('**/api/search/timing', async (route) => {
+		const payload = route.request().postDataJSON();
+		if (payload.kind === 'lookup') lookups.push(payload);
+		await route.fulfill({ status: 204 });
+	});
+	await page.route('**/api/search?*', (route) => route.abort());
+	await page.keyboard.press('Control+k');
+	const input = page.locator('#site-search');
+	await input.fill('private-person@example.com');
+	await input.fill('Software 3.0 and the AI Engineer Landscape (talk notes & slides)');
+	const result = page.locator('.search-result').first();
+	await expect(result).toHaveAttribute('href', '/ai-landscape');
+	expect(lookups).toEqual([]);
+	await input.press('Enter');
+	await expect
+		.poll(() => lookups)
+		.toEqual([{ kind: 'lookup', surface: 'dialog', name: 'writing:ai-landscape' }]);
 });

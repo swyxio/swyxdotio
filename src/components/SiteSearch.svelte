@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
 	import { goto } from '$app/navigation';
-	import { loadTitles } from '$lib/search-titles';
+	import { loadTitles, warmTitles } from '$lib/search-titles';
 	let Dialog: typeof import('./SearchDialog.svelte').default | undefined;
 	let opened = false;
 	let launching = false;
@@ -30,6 +30,7 @@
 		opened = false;
 		origin?.focus({ preventScroll: true });
 	}
+	onMount(warmTitles);
 	onMount(() => {
 		function shortcut(event: KeyboardEvent) {
 			if (

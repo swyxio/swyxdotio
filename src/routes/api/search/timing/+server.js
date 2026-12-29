@@ -1,10 +1,10 @@
 import { readSearchJson } from '$lib/server/search-json.js';
 import { hasAnalyticsOptOut } from '$lib/read-analytics.js';
 import { isAutomatedRead, isSameOriginRead } from '$lib/read-counter.js';
-import { captureSearchBatch, normalizeTiming } from '$lib/search-metrics.js';
+import { captureSearchBatch, normalizeTiming, normalizeLookup } from '$lib/search-metrics.js';
 
 /** @type {import('./$types').RequestHandler} */
-export async function POST({ url, platform, request, getClientAddress }) {
+export async function POST({ url, platform, request, getClientAddress, fetch }) {
 	const empty = (status = 204) =>
 		new Response(null, { status, headers: { 'Cache-Control': 'no-store' } });
 	if (!isSameOriginRead(request)) return empty(403);
@@ -13,7 +13,26 @@ export async function POST({ url, platform, request, getClientAddress }) {
 	if (limiter && !(await limiter.limit({ key: getClientAddress() })).success) return empty(429);
 	let payload;
 	try {
-		payload = normalizeTiming(await readSearchJson(request, 512));
+		const raw = await readSearchJson(request, 512);
+		if (raw?.kind === 'lookup') {
+			if (url.hostname === 'swyx.io' && platform?.context) {
+				// Only newly discovered topics require a catalog check. It is
+				// an edge-cached, public projection independent of browser state.
+				platform.context.waitUntil(
+					normalizeLookup(raw, async () => {
+						const response = await fetch('/api/search/titles', { credentials: 'omit' });
+						if (!response.ok) return [];
+						return response.json();
+					})
+						.then((event) => event && captureSearchBatch([event]))
+						.catch(() => {
+							console.warn('Search popularity unavailable');
+						})
+				);
+			}
+			return empty();
+		}
+		payload = normalizeTiming(raw);
 	} catch {
 		return empty(400);
 	}

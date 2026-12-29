@@ -9,7 +9,13 @@ import {
 	type ParsedQuery
 } from '../search-filters.ts';
 import { normalizeSearch, type SearchResult } from '../site-search.js';
-import { searchTerms } from '../search-terms.js';
+import {
+	searchTerms,
+	identifiers,
+	searchWords,
+	matchesWords,
+	highlightTerm
+} from '../search-terms.js';
 import type { createSearchIndex } from './site-search.js';
 
 type Catalog = ReturnType<typeof createSearchIndex>;
@@ -31,6 +37,8 @@ export function lexicalHits(catalog: Catalog, text: string, answer = false) {
 		).hits;
 	}
 	const hits = search(0);
+	// Typo tolerance must never turn a product version into another one.
+	if (identifiers(normalizeSearch(text)).length) return hits;
 	if (hits.length) return hits;
 	if (answer || terms.length > 3) return search(1);
 	return text.length > 4 ? search(0, 2) : hits;
@@ -39,14 +47,25 @@ export function lexicalHits(catalog: Catalog, text: string, answer = false) {
 // Escape user text before matching literal words/phrases. Separate fields with newlines
 // so the end of a heading and the start of the body cannot form an exact phrase.
 function literalPattern(text: string) {
+	const [identifier] = identifiers(text);
+	if (identifier && (identifier === text || 'v' + identifier === text))
+		return new RegExp(highlightTerm(identifier), 'u');
 	const escaped = text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 	return new RegExp('(?<![\\p{L}\\p{N}])' + escaped + '(?![\\p{L}\\p{N}])', 'u');
 }
 
 export function constraints(
 	catalog: Catalog,
-	query: Pick<ParsedQuery, 'excluded' | 'phrases' | 'excludedFilters'>
+	query: Pick<ParsedQuery, 'excluded' | 'phrases' | 'excludedFilters'> & { text?: string }
 ) {
+	// Hybrid results must also mention the product when a version is specified.
+	const needle = normalizeSearch(query.text ?? '');
+	const required = identifiers(needle).length ? searchWords(searchTerms(needle).join(' ')) : [];
+	function hasIdentifiers(p: Passage) {
+		if (!required.length) return true;
+		const words = searchWords(p.searchable + ' ' + normalizeSearch(p.record.url));
+		return matchesWords(words, required);
+	}
 	const phrases = query.phrases.map(literalPattern);
 	const excluded = query.excluded.map(literalPattern);
 	const rejected = new Set<string>();
@@ -58,7 +77,8 @@ export function constraints(
 		document: (record: SearchResult) =>
 			!rejected.has(record.id) &&
 			!query.excludedFilters.some(({ key, value }) => matchesFilter(record, key, value)),
-		passage: (p: Passage) => phrases.every((pattern) => pattern.test(p.searchable))
+		passage: (p: Passage) =>
+			phrases.every((pattern) => pattern.test(p.searchable)) && hasIdentifiers(p)
 	};
 }
 

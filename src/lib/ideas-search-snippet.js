@@ -1,5 +1,5 @@
 import { Lexer } from 'marked';
-import { searchTerms } from './search-terms.js';
+import { searchTerms, identifiers, searchWords, highlightTerm } from './search-terms.js';
 
 /** @typedef {{ text: string; matched: boolean }} SearchSnippetPart */
 
@@ -73,9 +73,15 @@ export function ideasPlainText(markdown) {
 export function createIdeasSearchSnippet(markdown, query, length = 220) {
 	const text = ideasPlainText(markdown);
 	if (!text) return [];
-	const terms = [...new Set(searchTerms(query))].sort((a, b) => b.length - a.length);
-	const pattern = terms.map((term) => term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
-	const firstMatch = pattern ? text.search(new RegExp(pattern, 'i')) : -1;
+	const terms = searchTerms(query);
+	const tokens = identifiers(query.toLowerCase()).length
+		? searchWords(terms.join(' ').toLowerCase())
+		: terms;
+	const pattern = [...new Set(tokens)]
+		.sort((a, b) => b.length - a.length)
+		.map(highlightTerm)
+		.join('|');
+	const firstMatch = pattern ? text.search(new RegExp(pattern, 'iu')) : -1;
 	let start = Math.max(0, firstMatch - 65);
 	if (start > 0) {
 		const nextSpace = text.indexOf(' ', start);
@@ -92,7 +98,7 @@ export function createIdeasSearchSnippet(markdown, query, length = 220) {
 	/** @type {SearchSnippetPart[]} */
 	const parts = [];
 	let position = 0;
-	for (const match of excerpt.matchAll(new RegExp(pattern, 'gi'))) {
+	for (const match of excerpt.matchAll(new RegExp(pattern, 'giu'))) {
 		const index = match.index ?? 0;
 		if (index > position) parts.push({ text: excerpt.slice(position, index), matched: false });
 		parts.push({ text: match[0], matched: true });

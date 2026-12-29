@@ -1,3 +1,4 @@
+import { searchWords, identifiers, searchTerms, releaseRank } from '../search-terms.js';
 import { readQuery } from '../search-filters.ts';
 import { lexicalHits, constraints, applyFilters } from './search-matching.ts';
 import { create, insert } from '@orama/orama';
@@ -143,7 +144,7 @@ function buildEngine(passages) {
 			tokenizer: {
 				language: 'english',
 				// Match Orama's default deduplication while preserving Unicode words.
-				tokenize: (text) => [...new Set(normalizeSearch(text).match(/[\p{L}\p{N}]+/gu))]
+				tokenize: (text) => [...new Set(searchWords(normalizeSearch(text)))]
 			}
 		}
 	});
@@ -246,6 +247,9 @@ export function parseSearchParams(params) {
 		!['all', 'content'].includes(scope)
 	)
 		throw new Error('Invalid search filters');
+	const sort = params.get('sort') ?? 'relevance';
+	if (params.getAll('sort').length > 1 || !['relevance', 'newest', 'oldest'].includes(sort))
+		throw new Error('Invalid search sort');
 	const page = Number(params.get('page') || 1);
 	const limit = Number(params.get('limit') || 20);
 	if (
@@ -257,7 +261,7 @@ export function parseSearchParams(params) {
 		limit > 100
 	)
 		throw new Error('Invalid search pagination');
-	return { ...query, categories, scope, page, limit };
+	return { ...query, categories, scope, sort, page, limit };
 }
 /** @param {ReturnType<typeof createSearchIndex>} catalog @param {ReturnType<typeof parseSearchParams>} params */
 export function searchCatalog(
@@ -321,15 +325,25 @@ export function searchCatalog(
 		params,
 		years
 	);
+	const release = identifiers(needle).length ? searchWords(searchTerms(needle).join(' ')) : [];
+
 	/** @param {SearchResult} r */
 	const rank = (r) => {
 		if (exactDestination(r, needle)) return r.url.startsWith('/') ? -1 : 0;
-		if (normalizeSearch(r.title).startsWith(needle)) return 1;
+		const title = normalizeSearch(r.title);
+		if (release.length) return 1 + releaseRank(r.url, title, release);
+		if (title.startsWith(needle)) return 1;
 		// A body-only phrase beats isolated words scattered through a document.
 		if (needle.includes(' ') && ranked.get(r.id)?.passage.searchable.includes(needle)) return 2;
 		return 3;
 	};
-	if (needle)
+	if (params.sort === 'newest' || params.sort === 'oldest') {
+		const order = params.sort === 'newest' ? -1 : 1;
+		matches.sort((a, b) => {
+			if (!a.year || !b.year) return Number(!a.year) - Number(!b.year) || a.id.localeCompare(b.id);
+			return order * (a.date || a.year).localeCompare(b.date || b.year) || a.id.localeCompare(b.id);
+		});
+	} else if (needle)
 		matches.sort(
 			(a, b) =>
 				rank(a) - rank(b) ||
@@ -352,7 +366,10 @@ export function searchCatalog(
 			const { passage, score } = hit;
 			const snippetParts = createIdeasSearchSnippet(passage.text, text);
 			const url =
-				passage.anchor && record.url.startsWith('/') && !exactDestination(record, needle)
+				passage.anchor &&
+				record.url.startsWith('/') &&
+				!exactDestination(record, needle) &&
+				(!release.length || rank(record) > 2)
 					? record.url.split('#')[0] + '#' + passage.anchor
 					: record.url;
 			return {

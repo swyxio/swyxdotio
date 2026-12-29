@@ -11,8 +11,9 @@
 		queryParams,
 		setFilter
 	} from '$lib/search-filters';
-	import { measureSearch } from '$lib/search-timing';
-	import { afterNavigate, beforeNavigate } from '$app/navigation';
+	import { measureSearch, countLookup } from '$lib/search-timing';
+	import { resolve } from '$app/paths';
+	import { goto, afterNavigate, beforeNavigate } from '$app/navigation';
 	import SearchAssistant from '../../components/SearchAssistant.svelte';
 	export let data: import('./$types').PageData;
 	let input: HTMLInputElement;
@@ -51,7 +52,14 @@
 		])
 	};
 	let currentData = data;
-	afterNavigate(() => {
+	afterNavigate(({ from, to }) => {
+		// Changing the order, switching pages or navigating back to the same
+		// query doesn't represent another search.
+		const sameQuery =
+			from?.url.pathname === '/search' &&
+			from.url.searchParams.get('q') === to?.url.searchParams.get('q');
+		if (data.page === 1 && !data.unavailable && !sameQuery)
+			countLookup(data, data.results, 'results');
 		if (!data.q && !activeFilters) return;
 		const measurement = measureSearch(data, 'results');
 		if (data.results.length) measurement.visible();
@@ -73,10 +81,16 @@
 		navigationDraft = null;
 		filtersOpen = false;
 	}
-	function pageUrl(page: number) {
+	function changeOrder(order: string) {
+		const params = queryParams({ q: parsed.q, ...parsed.filters });
+		if (order !== 'relevance') params.set('sort', order);
+		void goto(resolve('/search') + '?' + params);
+	}
+	function pageQuery(page: number) {
 		const params = queryParams(data);
+		if (data.sort !== 'relevance') params.set('sort', data.sort);
 		params.set('page', String(page));
-		return `/search?${params}`;
+		return '?' + params;
 	}
 </script>
 
@@ -161,16 +175,35 @@
 			query={parsed}
 			on:close={() => askButton.focus()}
 		/>
-		<h1 class="result-count" aria-live="polite">
-			<span class="sr-only">Search the notebook — </span>
-			{#if data.unavailable}Search is temporarily unavailable. You can still open these common
-				pages.
-			{:else}{data.total}
-				{data.total === 1 ? 'result' : 'results'}{data.q ? ` for “${data.q}”` : ''}{/if}
-		</h1>
+		<div class="result-header">
+			<h1 class="result-count" aria-live="polite">
+				<span class="sr-only">Search the notebook — </span>
+				{#if data.unavailable}Search is temporarily unavailable. You can still open these common
+					pages.
+				{:else}{data.total}
+					{data.total === 1 ? 'result' : 'results'}{data.q ? ` for “${data.q}”` : ''}{/if}
+			</h1>
+			{#if !data.unavailable}
+				<label class="order"
+					>Sort by
+					<select
+						form="notebook-search"
+						name="sort"
+						value={data.sort}
+						on:change={(event) => changeOrder(event.currentTarget.value)}
+					>
+						<option value="relevance">Best match</option>
+						<option value="newest">Newest first</option>
+						<option value="oldest">Oldest first</option>
+					</select>
+				</label>
+			{/if}
+		</div>
 		<ul class="complete-results">
 			{#each data.unavailable ? COMMON_DESTINATIONS : data.results as result (result.id)}
 				<li>
+					<!-- Search destinations include external recordings and section links. -->
+					<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -->
 					<a href={result.url}>
 						<span class="title">{result.title}</span>
 						<span class="meta">{result.type}{result.year ? ` · ${result.year}` : ''}</span>
@@ -189,9 +222,11 @@
 		{#if !data.unavailable}
 			{#if !data.total}<p>Try a broader phrase or clear a filter.</p>{/if}
 			{#if data.total > data.limit}<nav class="pagination" aria-label="Search pages">
-					{#if data.page > 1}<a href={pageUrl(data.page - 1)}>← Previous</a>{/if}<span
-						>Page {data.page} of {Math.ceil(data.total / data.limit)}</span
-					>{#if data.page * data.limit < data.total}<a href={pageUrl(data.page + 1)}>Next →</a>{/if}
+					{#if data.page > 1}<a href={resolve('/search') + pageQuery(data.page - 1)}>← Previous</a
+						>{/if}<span>Page {data.page} of {Math.ceil(data.total / data.limit)}</span
+					>{#if data.page * data.limit < data.total}<a
+							href={resolve('/search') + pageQuery(data.page + 1)}>Next →</a
+						>{/if}
 				</nav>{/if}
 		{/if}
 	</div>
@@ -274,6 +309,30 @@
 	}
 	#writing-only {
 		margin-top: 8px;
+	}
+	.result-header {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		justify-content: space-between;
+		gap: 0 12px;
+	}
+	.order {
+		display: flex;
+		align-items: baseline;
+		gap: 6px;
+		font-size: 14px;
+		color: var(--page-muted);
+		white-space: nowrap;
+	}
+	.order select {
+		width: auto;
+		margin: 0;
+		padding-inline: 6px;
+		border: 0;
+		background: transparent;
+		cursor: pointer;
+		color: var(--page-text);
 	}
 	.result-count {
 		font: 400 14px/1.45 var(--font-body);
