@@ -10,6 +10,8 @@
 	import { parseQuery, setFilter, type ParsedQuery, type Vocabulary } from '$lib/search-filters';
 	import { localTitles, loadTitles, matchTitles, type SearchTitle } from '$lib/search-titles';
 	export let onClose: () => void;
+	export let openedAt: number;
+	let openMs: number | undefined;
 	let dialog: HTMLDialogElement;
 	let input: HTMLInputElement;
 	let resultArea: HTMLDivElement;
@@ -65,6 +67,8 @@
 		const version = revision;
 		const params = search.params + '&limit=8';
 		const metric = (measurement = measureSearch({ q: search.q, ...search.filters }));
+		metric.opened(openMs);
+		openMs = undefined;
 		const saved = recent.get(params);
 		if (saved && performance.now() - saved.at < 15000) {
 			results = saved.results;
@@ -77,9 +81,12 @@
 		timer = setTimeout(async () => {
 			request = new AbortController();
 			try {
+				metric.dispatch();
 				const response = await fetch(`/api/search?${params}`, { signal: request.signal });
+				metric.headers();
 				if (!response.ok) throw new Error('Search unavailable');
 				const data = await response.json();
+				metric.downloaded();
 				if (version !== revision) return;
 				// Add snippets without moving the first title or redirecting it to a section.
 				results = data.results;
@@ -97,7 +104,11 @@
 				if (recent.size >= 8) recent.delete(recent.keys().next().value!);
 				recent.set(params, { results, total, at: performance.now() });
 				if (results.length) metric.visible();
-				metric.finish(total ? 'ok' : 'empty', total, data.timing?.cache, data.mode);
+				// Include the Svelte DOM commit before measuring the complete list.
+				loading = false;
+				await tick();
+				if (version === revision)
+					metric.finish(total ? 'ok' : 'empty', total, data.timing?.cache, data.mode, data.timing);
 			} catch (error) {
 				if (
 					version === revision &&
@@ -169,6 +180,7 @@
 		});
 		dialog.showModal();
 		input.focus();
+		openMs = performance.now() - openedAt;
 		return () => {
 			clearTimeout(timer);
 			measurement?.finish('early', quick.length);

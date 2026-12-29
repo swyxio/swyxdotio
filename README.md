@@ -485,7 +485,7 @@ After deployment:
   It checks status, top articles (including Writing → shorter), a body-only match, result
   types, a 900 ms repeat p95 and a 3 s single-request ceiling. Errors exit nonzero.
   Both monitors rotate the first query every 30 minutes and keep the order fixed across
-  repeats. Filter API probes by `probe_position` and `index_state` (built, reused or unused).
+  repeats. Filter API probes by `probe_position` and `index_state` (built, restored, reused or unused).
   A cache miss can reuse a warm index. Compare client duration with `catalog_ms` and
   `search_ms` separately. The Worker clock can stand still during synchronous work.
 - `npm run search:dialog` uses Playwright Chromium to measure input to first visible link
@@ -494,6 +494,13 @@ After deployment:
   Both commands print JSON. Set `SEARCH_ROUNDS` to repeat, or `SEARCH_BASE` for a local worker.
   Add `-- --posthog` to send production probes to the dedicated swyx.io PostHog project.
   Keep probe runs separate from readers by filtering `site_search_performance` by `surface`.
+  For a stall filter `browser_stall = true` and compare `surface = dialog` (readers) with
+  `sample_kind = chromium` (synthetic). The first edit includes `open_ms` separately.
+  `dispatch_ms` includes debounce, `ttfb_ms` runs from fetch to headers, `download_ms`
+  includes JSON decode and `render_ms` ends at DOM commit. These timings do not measure
+  physical paint. Compare TTFB with that request's `catalog_ms` and `search_ms`.
+  `index_ms` is inside `search_ms` and can overlap vector work. The gap also includes
+  edge and network time. Stall budgets are 1 s to open or first match and 1.5 s to finish.
   The dialog measures from the last edit, including debounce. Full results measure from
   navigation. Only fixed public expressions get a label. Other queries appear as `other`.
   Timing submissions respect DNT and GPC and omit visitor IDs, input, URLs and referrers.
@@ -512,8 +519,8 @@ After deployment:
   verifies dynamic labels against the public catalog. Unrecognized searches share
   `other`. The report measures actions, not unique visitors. Keep automated probes out
   of reader counts. Review repeated lookups before adding a public case to the benchmark.
-- `npm run search:bench` compares parsing public Markdown, restoring prebuilt passages, and
-  filtering out all writing in five fresh Node processes per variant. It checks the answer
+- `npm run search:bench` compares parsing public Markdown, restoring prebuilt passages with and without the
+  keyword index, and filtering out all writing in five fresh Node processes per variant. It checks the answer
   sources match and reports medians. `buildIndex` isolates the lazy keyword index within
   the cold total. KV is simulated in memory, so timings exclude network I/O.
   The evaluation and benchmark replay six paraphrases from `tests/fixtures/search-paraphrases.json` and report
@@ -522,8 +529,14 @@ After deployment:
   A missing target with no baseline rank is reported as TODO. Established ranks are enforced.
 - The Worker caches public passage text and anchors under a versioned digest of the article
   bodies for seven days. A cache miss builds from current Markdown. Bump the version in
-  `search-snapshot.js` when changing section splitting or anchor generation. The existing
-  `search:index` job also prebuilds passages before running its metered embedding work.
+  `search-snapshot.js` when changing section splitting or anchor generation. After a successful manifest
+  write, both webhook refreshes and daily updates prebuild the public keyword index
+  in the background. Reads check the ordered catalog, public bodies and checksum.
+  A missing or damaged entry falls back to the live index. Bump the lexical key version
+  for tokenizer, schema or Orama changes. Run `npm run search:index -- --lexical-only`
+  to seed a new version from the published manifest without running inference or D1.
+  For verification, the first uncached text query in a fresh Worker should report
+  `X-Search-Index: restored`. Later requests usually reuse the engine or hit a ranking.
 - `npm run dev` — local dev server
 - `npm run build` — production build (Cloudflare adapter)
 - `npm run lint` — lint JavaScript, TypeScript, and Svelte files

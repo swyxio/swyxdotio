@@ -5,6 +5,7 @@
 	let Dialog: typeof import('./SearchDialog.svelte').default | undefined;
 	let opened = false;
 	let launching = false;
+	let openedAt = 0;
 	let origin: HTMLElement | null = null;
 	export async function open() {
 		if (
@@ -14,6 +15,7 @@
 		)
 			return;
 		launching = true;
+		openedAt = performance.now();
 		void loadTitles();
 		origin = document.activeElement instanceof HTMLElement ? document.activeElement : null;
 		try {
@@ -61,4 +63,4 @@
 	});
 </script>
 
-{#if opened && Dialog}<svelte:component this={Dialog} onClose={close} />{/if}
+{#if opened && Dialog}<svelte:component this={Dialog} {openedAt} onClose={close} />{/if}

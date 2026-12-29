@@ -12,6 +12,13 @@ export async function listAllContent(providedFetch, platform, onManifest) {
 		context: platform?.context,
 		onManifest
 	});
+	return withSpeaking(blogposts);
+}
+
+// Publication must index the posts we just wrote, even while an edge still reads
+// the previous KV manifest. Use the same speaking data and stable document order.
+/** @param {import('./types').ContentItem[]} blogposts */
+export async function withSpeaking(blogposts) {
 	const speaking = await listSpeaking();
 	return blogposts
 		.concat(speaking)

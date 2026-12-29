@@ -49,7 +49,7 @@ export async function loadSearchCatalog(fetch, platform, query, generation) {
 	const needsText =
 		'filters' in query ? hasEligibleWriting(catalog, query) : query.text || query.excluded.length;
 	if (needsText && platform?.env?.CONTENT_MANIFEST && platform.context)
-		await catalog.prepare(platform.env.CONTENT_MANIFEST, platform.context);
+		await catalog.prepare(platform.env.CONTENT_MANIFEST, platform.context, !!query.text);
 	return catalog;
 }
 /** @param {typeof globalThis.fetch} fetch @param {App.Platform | undefined} platform
@@ -59,7 +59,8 @@ export async function loadSiteSearch(fetch, platform, params, generation) {
 	const env = platform?.env;
 	const key = resultKey(params, generation, env?.CF_VERSION_METADATA?.id);
 	let indexed = started;
-	/** @type {'unused'|'built'|'reused'} */
+	let indexMs = 0;
+	/** @type {'unused'|'built'|'reused'|'restored'} */
 	let indexState = 'unused';
 	const { result, cache } = await cachedSearch(
 		env?.CONTENT_MANIFEST,
@@ -74,8 +75,11 @@ export async function loadSiteSearch(fetch, platform, params, generation) {
 			// Let vector I/O run while the first lexical query builds the lazy index.
 			const semantic = semanticMatches(catalog, dev ? undefined : platform, page.terms.text);
 			if (page.terms.text) {
-				indexState = catalog.engineReady ? 'reused' : 'built';
+				const warm = catalog.engineReady;
+				const before = performance.now();
 				void catalog.engine;
+				indexMs = Math.round((performance.now() - before) * 100) / 100;
+				indexState = warm ? 'reused' : catalog.restored ? 'restored' : 'built';
 			}
 			// Public canonical searches rank once. The cache returns just the requested slice.
 			const range = complete ? { ...page, limit: catalog.records.length } : page;
@@ -91,6 +95,7 @@ export async function loadSiteSearch(fetch, platform, params, generation) {
 		timing: {
 			cache,
 			indexState,
+			indexMs,
 			loadMs: Math.round((indexed - started) * 100) / 100,
 			searchMs: Math.round((performance.now() - indexed) * 100) / 100
 		}

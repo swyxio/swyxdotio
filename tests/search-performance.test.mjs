@@ -320,6 +320,62 @@ test('reused rankings preserve the original spelling in the search field', async
 	assert.equal(result.q, 'Games');
 });
 
+test('reader and Chromium stalls keep bounded same-request phases only', () => {
+	const phases = {
+		index_state: 'restored',
+		catalog_ms: 217.6,
+		index_ms: 90,
+		search_ms: 270,
+		dispatch_ms: 84,
+		ttfb_ms: 1530,
+		download_ms: 4,
+		render_ms: 22,
+		url: 'secret',
+		body: 'secret',
+		foo: 42,
+		$ip: 'secret',
+		open_ms: -1
+	};
+	const data = {
+		name: 'games',
+		surface: 'dialog',
+		duration: 1640,
+		first: 7,
+		count: 2,
+		cache: 'miss',
+		mode: 'hybrid',
+		status: 'ok',
+		phases
+	};
+	const event = normalizeTiming(data);
+	assert.equal(event.properties.browser_stall, true);
+	assert.equal(event.properties.index_state, 'restored');
+	assert.equal(event.properties.catalog_ms, 218);
+	assert.equal(event.properties.render_ms, 22);
+	assert.equal(event.properties.open_ms, undefined);
+	assert.equal(event.properties.foo, undefined);
+	assert.ok(!JSON.stringify(event).includes('secret'));
+	const probe = searchEvent(
+		{ q: 'games' },
+		{ ...data, surface: 'probe', first: 1100, duration: 1200 }
+	);
+	assert.equal(probe.properties.browser_stall, true);
+	assert.equal(probe.properties.index_ms, 90);
+	assert.equal(probe.properties.cache, 'miss');
+	const bad = normalizeTiming({
+		...data,
+		duration: 331,
+		phases: { index_state: 'secret', search_ms: Infinity, ttfb_ms: '1300', index_ms: 60001 }
+	});
+	assert.equal(bad.properties.browser_stall, false);
+	for (const key of ['index_state', 'search_ms', 'ttfb_ms', 'index_ms'])
+		assert.ok(!(key in bad.properties));
+	assert.deepEqual(
+		probeTimings(new Headers({ 'X-Search-Index': 'restored', 'Server-Timing': 'index;dur=85' })),
+		{ index_state: 'restored', index_ms: 85 }
+	);
+});
+
 test('a chunked search metric is cancelled as soon as it crosses the byte limit', async () => {
 	const { readSearchJson } = await import('../src/lib/server/search-json.js');
 	let cancelled = false;

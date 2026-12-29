@@ -4,9 +4,39 @@ import { publicSearchName, verifiedGroup } from './search-cases.js';
 const project = 'phc_oQd8AccrjAn2VTSbiaCnBhwWQMBX8jPxi57nF4Kv6Zth';
 /** @param {number} ms */
 const boundedMs = (ms) => Math.min(60000, Math.max(0, Math.round(ms)));
+// Durations only. Never forward a resource URL, header, identifier or arbitrary
+// client property. Index time is a subset of search time, which may overlap AI.
+const phases = [
+	'dispatch_ms',
+	'ttfb_ms',
+	'download_ms',
+	'render_ms',
+	'catalog_ms',
+	'search_ms',
+	'index_ms',
+	'open_ms'
+];
+/** @param {unknown} raw */
+export function searchPhases(raw) {
+	if (!raw || typeof raw !== 'object') return {};
+	const input = /** @type {Record<string,unknown>} */ (raw);
+	/** @type {Record<string,number|string>} */
+	const result = {};
+	for (const key of phases) {
+		const ms = input[key];
+		if (typeof ms === 'number' && Number.isFinite(ms) && ms >= 0 && ms <= 60000)
+			result[key] = boundedMs(ms);
+	}
+	const state = input.index_state;
+	if (typeof state === 'string' && ['built', 'restored', 'reused', 'unused'].includes(state))
+		result.index_state = state;
+	return result;
+}
+
 /** @param {{q:string,type?:string}} query
- * @param {{surface:'dialog'|'results'|'probe',status:'ok'|'empty'|'error'|'early'|'wrong_result',duration:number,first?:number,count:number,cache?:string,mode?:string}} metric */
+ * @param {{surface:'dialog'|'results'|'probe',status:'ok'|'empty'|'error'|'early'|'wrong_result',duration:number,first?:number,count:number,cache?:string,mode?:string,phases?:unknown}} metric */
 export function searchEvent(query, metric) {
+	const spans = searchPhases(metric.phases);
 	return {
 		event: 'site_search_performance',
 		uuid: crypto.randomUUID(),
@@ -19,6 +49,16 @@ export function searchEvent(query, metric) {
 			surface: metric.surface,
 			status: metric.status,
 			duration_ms: boundedMs(metric.duration),
+			...spans,
+			...(metric.surface === 'dialog' ||
+			(metric.surface === 'probe' && (metric.first !== undefined || spans.open_ms !== undefined))
+				? {
+						browser_stall:
+							(metric.status !== 'early' && metric.duration > 1500) ||
+							(metric.first ?? 0) > 1000 ||
+							Number(spans.open_ms) > 1000
+					}
+				: {}),
 			...(metric.first !== undefined ? { first_result_ms: boundedMs(metric.first) } : {}),
 			result_count: Math.max(0, Math.min(10000, Math.trunc(metric.count))),
 			cache: ['hit', 'miss', 'bypass', 'memory'].includes(metric.cache ?? '')
@@ -68,6 +108,7 @@ export function normalizeTiming(raw) {
 			count,
 			surface,
 			status,
+			phases: v.phases,
 			cache: typeof cache === 'string' ? cache : undefined,
 			mode: typeof mode === 'string' ? mode : undefined
 		}

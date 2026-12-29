@@ -33,15 +33,51 @@ function decode(raw, key, articles) {
 	if (bodies.size === articles.size) return bodies;
 }
 
-/** @param {Map<string,string>} articles @param {Store} store
- * @param {{waitUntil(promise:Promise<unknown>):void}} [context] */
-export async function loadBodies(articles, store, context) {
-	const key =
+/** @param {Map<string,string>} articles */
+export function bodyKey(articles) {
+	return (
 		version +
 		':' +
 		createHash('sha256')
 			.update(JSON.stringify([...articles]))
-			.digest('hex');
+			.digest('hex')
+	);
+}
+
+// Bump when the tokenizer, fields, Orama version or posting layout changes.
+// The ordered public projection includes tags, redirect targets, snippets,
+// titles and local talks. Repeated publication of identical inputs reuses the same key.
+/** @param {string} body @param {import('../site-search.js').SearchResult[]} records */
+export function lexicalKey(body, records) {
+	return (
+		'search-lexical:v1:' +
+		createHash('sha256').update(body).update(JSON.stringify(records)).digest('hex')
+	);
+}
+
+/** @param {string} key @param {string} data */
+function checksum(key, data) {
+	return createHash('sha256').update(key).update(data).digest('hex');
+}
+
+/** @param {Store} store @param {string} key */
+export async function readLexical(store, key) {
+	try {
+		const raw = await store.get(key);
+		if (raw && raw.slice(0, 64) === checksum(key, raw.slice(64))) return raw.slice(64);
+	} catch {
+		// Missing, unavailable or corrupt: use the current public projection.
+	}
+}
+
+/** @param {Store} store @param {string} key @param {string} data */
+export async function writeLexical(store, key, data) {
+	await store.put(key, checksum(key, data) + data, { expirationTtl: 7 * 86400 });
+}
+
+/** @param {Map<string,string>} articles @param {Store} store
+ * @param {{waitUntil(promise:Promise<unknown>):void}} [context] @param {string} [key] */
+export async function loadBodies(articles, store, context, key = bodyKey(articles)) {
 	try {
 		const raw = await store.get(key);
 		const restored = raw && decode(raw, key, articles);

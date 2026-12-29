@@ -526,7 +526,7 @@ test('title matches remain usable on full search failure and clear on an incompa
 test('dialog reports only completed anonymous queries and reuses a recent list', async ({
 	page
 }) => {
-	/** @type {{first:number,duration:number,name:string,cache:string}[]} */
+	/** @type {{first:number,duration:number,name:string,cache:string,phases:Record<string,number>}[]} */
 	const events = [];
 	let searches = 0;
 	await page.route('**/api/search/timing', async (route) => {
@@ -548,7 +548,7 @@ test('dialog reports only completed anonymous queries and reuses a recent list',
 						snippet: 'In games'
 					}
 				],
-				timing: { cache: 'hit' },
+				timing: { cache: 'hit', indexState: 'unused', loadMs: 23, searchMs: 0, indexMs: 0 },
 				mode: 'hybrid'
 			}
 		});
@@ -566,6 +566,18 @@ test('dialog reports only completed anonymous queries and reuses a recent list',
 		status: 'ok'
 	});
 	expect(events[0].first).toBeLessThanOrEqual(events[0].duration);
+	expect(events[0].phases).toMatchObject({
+		catalog_ms: 23,
+		search_ms: 0,
+		index_ms: 0,
+		index_state: 'unused'
+	});
+	expect(events[0].phases.open_ms).toBeGreaterThanOrEqual(0);
+	const { dispatch_ms, ttfb_ms, download_ms, render_ms } = events[0].phases;
+	expect(dispatch_ms).toBeGreaterThanOrEqual(75);
+	for (const span of [ttfb_ms, download_ms, render_ms]) expect(span).toBeGreaterThanOrEqual(0);
+	expect(dispatch_ms + ttfb_ms + download_ms + render_ms).toBeCloseTo(events[0].duration, 1);
+	expect(JSON.stringify(events[0]).length).toBeLessThan(512);
 	await input.fill('my_private_text@example.com');
 	await expect.poll(() => events.length).toBe(2);
 	expect(events[1].name).toBe('other');
