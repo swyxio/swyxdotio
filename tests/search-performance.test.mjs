@@ -10,6 +10,7 @@ import { resultKey, cachedSearch } from '../src/lib/server/search-cache.js';
 import { publicSearchName, searchCases, caseName } from '../src/lib/search-cases.js';
 import { searchEvent, normalizeTiming } from '../src/lib/search-metrics.js';
 import {
+	engineCoverage,
 	percentiles,
 	regressions,
 	checkResults,
@@ -407,4 +408,43 @@ test('a chunked search metric is cancelled as soon as it crosses the byte limit'
 	});
 	await assert.rejects(readSearchJson(req, 512), /body-size/);
 	assert.equal(cancelled, true);
+});
+
+test('monitor counts actual cold instances independently of order and cache hit rate', () => {
+	const warm = { ms: 99, index_state: 'reused', cache: 'miss' };
+	const hit = { ms: 55, index_state: 'unused', cache: 'hit' };
+	const unobserved = engineCoverage([warm, hit]);
+	assert.equal(unobserved.cold.n, 0);
+	assert.equal(unobserved.cold_coverage, 'unobserved');
+	assert.equal(unobserved.cold.p95, undefined);
+	const sampled = engineCoverage([
+		hit,
+		warm,
+		{ done: 500, index_state: 'restored' },
+		{ ms: 750, index_state: 'built', cache: 'bypass' },
+		{ ms: 80 }
+	]);
+	assert.equal(sampled.cold_coverage, 'sampled');
+	assert.deepEqual(sampled.cold, { n: 2, p50: 500, p95: 750, max: 750 });
+	assert.equal(sampled.warm.p95, 99);
+	assert.equal(sampled.cached.p95, 55);
+	assert.equal(sampled.unknown.n, 1);
+	const headers = new Headers({ 'x-search-source': 'projection', 'x-search-index': 'restored' });
+	const event = searchEvent(
+		{ q: 'shorter' },
+		{ surface: 'probe', status: 'ok', duration: 215, count: 1, phases: probeTimings(headers) }
+	);
+	assert.equal(event.properties.engine_state, 'cold');
+	assert.equal(event.properties.catalog_source, 'projection');
+	const spoofed = normalizeTiming({
+		name: 'other',
+		surface: 'dialog',
+		status: 'ok',
+		count: 1,
+		duration: 55,
+		phases: { engine_state: 'cold', cold_coverage: 'sampled', catalog_source: 'secret' }
+	});
+	assert.equal(spoofed.properties.engine_state, 'unknown');
+	assert.ok(!('cold_coverage' in spoofed.properties));
+	assert.ok(!('catalog_source' in spoofed.properties));
 });

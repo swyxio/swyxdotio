@@ -1,32 +1,79 @@
 import { components, type AnyOrama } from '@orama/orama';
 import { radix } from '@orama/orama/trees';
 
-// The catalog is immutable. Its tokenizer emits each word once per field and
-// passage, in insertion order. Keep the IDs together and walk the radix tree
-// only for new words. Orama still decides prefix matches, typos and BM25 rank.
+type Posting = [word: string, ids: number[], rank: number];
+type SavedField = { words: Posting[]; sorted: number[]; lengths: number[]; average: number };
+
+// Published fields support prefix lookup without recreating a radix node per word.
+// Keep insertion order for the rare fuzzy fallback and traversal order for BM25 ties.
 class PassageTree extends radix.RadixTree {
 	private readonly postings = new Map<string, number[]>();
+	private saved?: SavedField;
+	private score?: ReturnType<typeof termScorer>;
+	private fuzzyReady = false;
 
 	override insert(word: string, id: number) {
 		const ids = this.postings.get(word);
 		if (ids) ids.push(id);
 		else {
-			this.restore(word, [id]);
+			this.postings.set(word, [id]);
+			super.insert(word, id);
 		}
 	}
 
-	entries() {
-		return [...this.postings];
+	dictionary() {
+		const rank = new Map(Object.keys(super.find({ term: '' })).map((w, i) => [w, i]));
+		const words = Array.from(this.postings, ([word, ids]): Posting => [word, ids, rank.get(word)!]);
+		const sorted = words
+			.map((_, i) => i)
+			.sort((a, b) => (a === b ? 0 : words[a][0] < words[b][0] ? -1 : 1));
+		return { words, sorted };
 	}
 
-	restore(word: string, ids: number[]) {
-		this.postings.set(word, ids);
-		super.insert(word, ids[0]);
+	restore(field: SavedField, score: ReturnType<typeof termScorer>) {
+		if (!Array.isArray(field.sorted) || field.sorted.length !== field.words.length)
+			throw new Error('Invalid dictionary');
+		this.saved = field;
+		this.score = score;
 	}
 
 	override find(params: Parameters<radix.RadixTree['find']>[0]) {
+		const { term, exact, tolerance } = params;
+		if (this.saved && !tolerance) {
+			const { sorted, words } = this.saved;
+			let low = 0,
+				high = sorted.length;
+			while (low < high) {
+				const mid = (low + high) >>> 1;
+				if (words[sorted[mid]][0] < term) low = mid + 1;
+				else high = mid;
+			}
+			const found: Posting[] = [];
+			for (let i = low; i < sorted.length; i++) {
+				const row = words[sorted[i]];
+				if (exact ? row[0] !== term : !row[0].startsWith(term)) break;
+				found.push(row);
+			}
+			const matches: Record<string, number[]> = Object.create(null);
+			for (const [word, ids] of found.sort((a, b) => a[2] - b[2])) {
+				this.score!(word, ids);
+				matches[word] = ids;
+			}
+			return matches;
+		}
+		if (this.saved && !this.fuzzyReady) {
+			for (const [word, ids] of this.saved.words) {
+				this.postings.set(word, ids);
+				super.insert(word, ids[0]);
+			}
+			this.fuzzyReady = true;
+		}
 		const matches = super.find(params);
-		for (const word of Object.keys(matches)) matches[word] = this.postings.get(word)!;
+		for (const word of Object.keys(matches)) {
+			const ids = this.postings.get(word)!;
+			this.score?.(word, ids);
+			matches[word] = ids;
+		}
 		return matches;
 	}
 }
@@ -65,7 +112,6 @@ export function passageIndex(): ReturnType<typeof components.index.createIndex> 
 }
 
 type Index = ReturnType<ReturnType<typeof components.index.createIndex>['create']>;
-type SavedField = { words: [string, number[]][]; lengths: number[]; average: number };
 
 // Orama's default JSON contains only the first ID from each radix node.
 // Keep our complete posting lists in insertion order, plus the BM25 inputs.
@@ -75,7 +121,7 @@ export function savePostings(index: Index) {
 	for (const [field, tree] of Object.entries(index.indexes)) {
 		if (!(tree.node instanceof PassageTree)) throw new Error('Expected passage tree');
 		fields[field] = {
-			words: tree.node.entries(),
+			...tree.node.dictionary(),
 			lengths: Object.values(index.fieldLengths[field]) as number[],
 			average: index.avgFieldLength[field]
 		};
@@ -97,24 +143,27 @@ export function restorePostings(engine: AnyOrama, raw: string, count: number) {
 		engine.documentsStore.store(engine.data.docs, id, internalId, { id });
 	}
 	for (const [field, tree] of Object.entries(index.indexes)) {
-		const { words, lengths, average } = fields[field];
+		const { lengths, average } = fields[field];
 		if (
 			!(tree.node instanceof PassageTree) ||
 			lengths.length !== count ||
 			!Number.isFinite(average)
 		)
 			throw new Error('Invalid passage index');
-		const freq = index.frequencies[field];
-		const counts = index.tokenOccurrences[field];
 		index.avgFieldLength[field] = average;
-		for (let i = 0; i < count; i++) {
-			index.fieldLengths[field][i + 1] = lengths[i];
-			freq[i + 1] = Object.create(null);
-		}
-		for (const [word, ids] of words) {
-			tree.node.restore(word, ids);
-			counts[word] = ids.length;
-			for (const id of ids) freq[id]![word] = 1 / lengths[id - 1];
-		}
+		index.fieldLengths[field] = [0, ...lengths];
+		tree.node.restore(fields[field], termScorer(index, field, lengths));
 	}
+}
+
+// Orama consults scores synchronously after find. Populate just the terms
+// returned by this lookup and retain them for subsequent queries.
+function termScorer(index: Index, field: string, lengths: number[]) {
+	const freq = index.frequencies[field];
+	const counts = index.tokenOccurrences[field];
+	return (word: string, ids: number[]) => {
+		if (counts[word] !== undefined) return;
+		counts[word] = ids.length;
+		for (const id of ids) (freq[id] ??= Object.create(null))[word] = 1 / lengths[id - 1];
+	};
 }

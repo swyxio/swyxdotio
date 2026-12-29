@@ -2,7 +2,7 @@
 import { performance } from 'node:perf_hooks';
 import { pathToFileURL } from 'node:url';
 import { caseName, searchCases } from '../src/lib/search-cases.js';
-import { captureSearchBatch, searchEvent } from '../src/lib/search-metrics.js';
+import { captureSearchBatch, searchEvent, engineState } from '../src/lib/search-metrics.js';
 
 // Mix article/slug, subject, filtered podcast and a body-only phrase.
 // Include an uncached control so an index failure can't hide behind popular results.
@@ -17,6 +17,8 @@ export function probeOrder(queries, slot = Math.floor(Date.now() / 1_800_000)) {
 // Allow only known phases and bounded durations into synthetic metrics.
 export function probeTimings(headers) {
 	const values = {};
+	const source = headers.get('x-search-source');
+	if (['projection', 'content', 'unused'].includes(source)) values.catalog_source = source;
 	const state = headers.get('x-search-index');
 	if (['built', 'restored', 'reused', 'unused'].includes(state)) values.index_state = state;
 	for (const part of (headers.get('server-timing') ?? '').split(',')) {
@@ -30,6 +32,16 @@ export function percentiles(values) {
 	const sorted = values.slice().sort((a, b) => a - b);
 	const at = (p) => sorted[Math.ceil(sorted.length * p) - 1];
 	return { n: sorted.length, p50: at(0.5), p95: at(0.95), max: sorted.at(-1) };
+}
+export function engineCoverage(rows) {
+	const groups = ['cold', 'warm', 'cached', 'unknown'];
+	const samples = Object.fromEntries(
+		groups.map((state) => [
+			state,
+			percentiles(rows.filter((r) => engineState(r) === state).map((r) => r.ms ?? r.done))
+		])
+	);
+	return { ...samples, cold_coverage: samples.cold.n ? 'sampled' : 'unobserved' };
 }
 export function checkResults(item, data) {
 	if (!Array.isArray(data?.results) || !Number.isInteger(data.total)) return 'error';
@@ -94,20 +106,20 @@ export async function monitor({ base = 'https://swyx.io', rounds = 2, report = f
 				count: row.count,
 				duration: row.ms,
 				cache: row.cache,
-				mode: row.mode
+				mode: row.mode,
+				phases: row
 			});
 			event.properties.round = i;
 			event.properties.probe_position = row.position;
-			event.properties.index_state = row.index_state;
-			event.properties.catalog_ms = row.catalog_ms;
-			event.properties.search_ms = row.search_ms;
-			event.properties.index_ms = row.index_ms;
+
 			event.properties.sample_kind = 'api';
 			event.timestamp = new Date().toISOString();
 			batch.push(event);
 		}
 	}
 	const failures = regressions(rows);
+	const coverage = engineCoverage(rows);
+	for (const event of batch) event.properties.cold_coverage = coverage.cold_coverage;
 	if (report) {
 		try {
 			await captureSearchBatch(batch);
@@ -119,6 +131,7 @@ export async function monitor({ base = 'https://swyx.io', rounds = 2, report = f
 		first: percentiles(rows.filter((row) => !row.round).map((row) => row.ms)),
 		repeat: percentiles(rows.filter((row) => row.round).map((row) => row.ms)),
 		failures,
+		coverage,
 		rows
 	};
 }

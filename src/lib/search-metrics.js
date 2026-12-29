@@ -27,10 +27,25 @@ export function searchPhases(raw) {
 		if (typeof ms === 'number' && Number.isFinite(ms) && ms >= 0 && ms <= 60000)
 			result[key] = boundedMs(ms);
 	}
+	if (
+		input.catalog_source === 'projection' ||
+		input.catalog_source === 'content' ||
+		input.catalog_source === 'unused'
+	)
+		result.catalog_source = input.catalog_source;
 	const state = input.index_state;
 	if (typeof state === 'string' && ['built', 'restored', 'reused', 'unused'].includes(state))
 		result.index_state = state;
 	return result;
+}
+
+/** The request order cannot establish whether the engine was cold.
+ * @param {{index_state?:unknown,cache?:unknown}} row */
+export function engineState(row) {
+	if (row.index_state === 'restored' || row.index_state === 'built') return 'cold';
+	if (row.index_state === 'reused') return 'warm';
+	if (row.cache === 'hit' || row.cache === 'memory') return 'cached';
+	return 'unknown';
 }
 
 /** @param {{q:string,type?:string}} query
@@ -50,6 +65,7 @@ export function searchEvent(query, metric) {
 			status: metric.status,
 			duration_ms: boundedMs(metric.duration),
 			...spans,
+			engine_state: engineState({ index_state: spans.index_state, cache: metric.cache }),
 			...(metric.surface === 'dialog' ||
 			(metric.surface === 'probe' && (metric.first !== undefined || spans.open_ms !== undefined))
 				? {

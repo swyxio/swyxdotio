@@ -85,7 +85,15 @@ try {
 		const { publishSearchIndex } = await vite.ssrLoadModule('/src/lib/server/search-publish.js');
 		const manifest = await readContentManifest(env.CONTENT_MANIFEST);
 		if (!manifest) throw new Error('No published content manifest');
-		console.log(JSON.stringify(await publishSearchIndex(manifest.blogposts, env.CONTENT_MANIFEST)));
+		console.log(
+			JSON.stringify(
+				await publishSearchIndex(
+					manifest.blogposts,
+					env.CONTENT_MANIFEST,
+					manifest.generatedAt.toISOString()
+				)
+			)
+		);
 	} else {
 		const { listAllContent } = await vite.ssrLoadModule('/src/lib/list-all-content.js');
 		const { createSearchIndex, projectSearchCatalog, parseSearchRedirects } =

@@ -1,5 +1,8 @@
 import { hasEligibleWriting } from './search-retrieval.ts';
 import { resultKey, cachedSearch } from './search-cache.js';
+import { CONTENT_MANIFEST_MAX_AGE_MS } from '../content-manifest.js';
+import { projectionKey } from './search-publish.js';
+import { readProjection } from './search-snapshot.js';
 import { dev } from '$app/environment';
 import {
 	preloadSearchVectors,
@@ -10,6 +13,7 @@ import redirectSource from '../../../_redirects?raw';
 import { listAllContent } from '../list-all-content.js';
 import {
 	cachedSearchIndex,
+	publishedSearchIndex,
 	projectSearchCatalog,
 	searchCatalog,
 	parseSearchRedirects
@@ -21,35 +25,64 @@ let current;
 /** Public server-only catalog, shared by keyword search and the assistant.
  * @param {typeof globalThis.fetch} fetch @param {App.Platform | undefined} platform
  * @param {import('../search-filters.ts').ParsedQuery | Pick<import('../search-filters.ts').ParsedQuery, 'text'|'excluded'>} query
- * @param {string} [generation] */
-export async function loadSearchCatalog(fetch, platform, query, generation) {
-	// The hook has already read the publication generation. Skip the 4 MB
-	// manifest and catalog projection while it still names the same content.
-	if (!generation || current?.generation !== generation || Date.now() >= current.until) {
-		/** @type {string | undefined} */
-		let observed;
-		const value = listAllContent(fetch, platform, (key) => {
-			observed = key;
-		}).then((items) => {
-			if (current?.value === value) {
-				current.verified = !!generation && observed === generation;
-				// A new generation can reach this location ahead of the manifest.
-				// Return this request's live results, but don't retain the old catalog.
-				if (!current.verified) current.until = 0;
+ * @param {string} [generation] @param {boolean} [allowProjection]
+ * @returns {Promise<Catalog>} */
+export async function loadSearchCatalog(
+	fetch,
+	platform,
+	query,
+	generation,
+	allowProjection = true
+) {
+	const store = platform?.env?.CONTENT_MANIFEST;
+	if (
+		!allowProjection ||
+		!generation ||
+		current?.generation !== generation ||
+		Date.now() >= current.until
+	) {
+		const expires = Date.parse(generation ?? '') + CONTENT_MANIFEST_MAX_AGE_MS;
+		const value = Promise.resolve().then(async () => {
+			if (allowProjection && generation && store && expires > Date.now()) {
+				const projection = await readProjection(store, projectionKey(generation));
+				if (projection) {
+					entry.verified = true;
+					entry.until = expires;
+					return publishedSearchIndex(projection);
+				}
 			}
+			// A missing, expired or partially replicated projection uses the ordinary
+			// content loader. Preserve its daily refresh and generation checks.
+			const items = await listAllContent(fetch, platform, (observed) => {
+				entry.verified = !!generation && observed === generation;
+			});
+			if (!entry.verified) entry.until = 0;
 			return cachedSearchIndex(projectSearchCatalog(items, redirects), items);
 		});
-		current = { generation: generation ?? '', until: Date.now() + 60_000, value, verified: false };
+		const entry = {
+			generation: generation ?? '',
+			until: Date.now() + 60_000,
+			value,
+			verified: false
+		};
+		current = entry;
 		value.catch(() => {
-			if (current?.value === value) current = undefined;
+			if (current === entry) current = undefined;
 		});
 	}
 	const catalog = await current.value;
-	// Only the assistant limits retrieval to writing. Regular search includes all types for facet counts.
 	const needsText =
 		'filters' in query ? hasEligibleWriting(catalog, query) : query.text || query.excluded.length;
-	if (needsText && platform?.env?.CONTENT_MANIFEST && platform.context)
-		await catalog.prepare(platform.env.CONTENT_MANIFEST, platform.context, !!query.text);
+	if (needsText && store && platform?.context) {
+		// Issue the immutable matrix, passage and dictionary reads concurrently.
+		if (!dev && query.text) preloadSearchVectors(platform, catalog);
+		try {
+			await catalog.prepare(store, platform.context, !!query.text);
+		} catch (error) {
+			if (!catalog.projection || !allowProjection) throw error;
+			return loadSearchCatalog(fetch, platform, query, generation, false);
+		}
+	}
 	return catalog;
 }
 /** @param {typeof globalThis.fetch} fetch @param {App.Platform | undefined} platform
@@ -62,6 +95,7 @@ export async function loadSiteSearch(fetch, platform, params, generation) {
 	let indexMs = 0;
 	/** @type {'unused'|'built'|'reused'|'restored'} */
 	let indexState = 'unused';
+	let source = 'unused';
 	const { result, cache } = await cachedSearch(
 		env?.CONTENT_MANIFEST,
 		key,
@@ -69,8 +103,8 @@ export async function loadSiteSearch(fetch, platform, params, generation) {
 		params,
 		async (page, complete) => {
 			// Start only after a result-cache miss. Never send the query or run AI speculatively.
-			if (!dev && page.terms.text) preloadSearchVectors(platform);
 			const catalog = await loadSearchCatalog(fetch, platform, page.terms, generation);
+			source = catalog.projection ? 'projection' : 'content';
 			indexed = performance.now();
 			// Let vector I/O run while the first lexical query builds the lazy index.
 			const semantic = semanticMatches(catalog, dev ? undefined : platform, page.terms.text);
@@ -95,6 +129,7 @@ export async function loadSiteSearch(fetch, platform, params, generation) {
 		timing: {
 			cache,
 			indexState,
+			source,
 			indexMs,
 			loadMs: Math.round((indexed - started) * 100) / 100,
 			searchMs: Math.round((performance.now() - indexed) * 100) / 100

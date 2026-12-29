@@ -1,4 +1,5 @@
 import { reserveAiBudget, MONTHLY_BUDGET_MICROS, AI_GATEWAY_ID } from './ai-budget.js';
+import { readArtifact, writeArtifact } from './search-snapshot.js';
 import { createHash } from 'node:crypto';
 import { gzipSync, gunzipSync, strToU8, strFromU8 } from 'fflate';
 
@@ -43,7 +44,7 @@ export function quantize(vector) {
 	const norm = Math.hypot(...vector);
 	return vector.map((n) => Math.round((n / norm) * 127));
 }
-/** @param {number[]} a @param {number[]} b */
+/** @param {number[]} a @param {number[]|Int8Array} b */
 export function cosine(a, b) {
 	let dot = 0,
 		aa = 0,
@@ -105,6 +106,67 @@ export function decodeVectorSnapshot(encoded) {
 	}
 	return next;
 }
+/** @typedef {NonNullable<Environment['CONTENT_MANIFEST']>} Store */
+const dimensions = 384;
+/** @param {string} key */
+const matrixKey = (key) => 'search-matrix:v1:' + EMBEDDING_VERSION + ':' + key;
+
+// Only a complete, ordered matrix can skip passage hashing. A single missing
+// vector leaves the existing per-hash lookup and bounded warmup in charge.
+/** @param {Store} store @param {string} key @param {Catalog} catalog @param {Map<string,number[]>} entries */
+export async function publishMatrix(store, key, catalog, entries) {
+	const matrix = new Int8Array(catalog.passages.length * dimensions);
+	let offset = 0;
+	for (const passage of catalog.passages) {
+		const vector = entries.get(passageKey(passage));
+		if (
+			!vector ||
+			!validVector(vector) ||
+			vector.some((n) => !Number.isInteger(n) || n < -127 || n > 127)
+		)
+			return false;
+		matrix.set(vector, offset);
+		offset += dimensions;
+	}
+	await writeArtifact(store, matrixKey(key), Buffer.from(matrix.buffer).toString('base64'));
+	if (catalog.projection?.key === key)
+		matrices.set(catalog, { value: Promise.resolve(matrix), retry: Infinity });
+	return true;
+}
+
+/** @type {WeakMap<Catalog,{value:Promise<Int8Array|null>,retry:number,repairAttempted?:boolean}>} */
+const matrices = new WeakMap();
+/** @param {Catalog} catalog @param {Environment} env */
+function loadMatrix(catalog, env) {
+	const projection = catalog.projection,
+		store = env.CONTENT_MANIFEST;
+	if (!projection || !store) return null;
+	const prior = matrices.get(catalog);
+	if (prior && prior.retry > Date.now()) return prior.value;
+	const value = readArtifact(store, matrixKey(projection.key))
+		.then((raw) => {
+			if (!raw) return null;
+			const bytes = Buffer.from(raw, 'base64');
+			if (bytes.length !== projection.passages * dimensions) return null;
+			return new Int8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+		})
+		.catch(() => null);
+	// The model and all ordered inputs are immutable for this catalog.
+	const state = { value, retry: Infinity };
+	matrices.set(catalog, state);
+	void value.then((data) => {
+		if (!data) state.retry = Date.now() + 60_000;
+	});
+	return value;
+}
+
+/** @param {Catalog} catalog @param {Environment} env */
+async function passageVectors(catalog, env) {
+	const matrix = await loadMatrix(catalog, env);
+	if (!matrix) await refresh(env);
+	return matrix;
+}
+
 /** @param {D1Database} db */
 async function readVectors(db) {
 	const data = await db
@@ -121,14 +183,17 @@ async function readVectors(db) {
 	return next;
 }
 /** Publish a derivative cache from the authoritative database. No model call.
- * @param {Environment} env
+ * @param {Environment} env @param {Catalog} [catalog]
  */
-export async function publishVectorSnapshot(env) {
+export async function publishVectorSnapshot(env, catalog) {
 	if (!env.READ_COUNTERS || !env.CONTENT_MANIFEST) return null;
 	const next = await readVectors(env.READ_COUNTERS);
 	const encoded = encodeVectorSnapshot(next);
 	await env.CONTENT_MANIFEST.put(VECTOR_SNAPSHOT_KEY, encoded);
 	vectors = next;
+	if (catalog?.projection) {
+		await publishMatrix(env.CONTENT_MANIFEST, catalog.projection.key, catalog, next);
+	}
 	refreshedAt = Date.now();
 	return { indexed: next.size, bytes: encoded.length };
 }
@@ -148,22 +213,33 @@ async function refresh(env) {
 }
 /** Read the public snapshot alongside catalog I/O. The regular lookup shares
  * refresh()'s in-flight read and still owns the query, budget and deadline.
- * @param {App.Platform|undefined} platform */
-export function preloadSearchVectors(platform) {
+ * @param {App.Platform|undefined} platform @param {Catalog} [catalog] */
+export function preloadSearchVectors(platform, catalog) {
 	const env = platform?.env;
-	if (env?.AI && env.READ_COUNTERS) void refresh(env).catch(() => {});
+	if (env?.AI && env.READ_COUNTERS)
+		void (catalog ? passageVectors(catalog, env) : refresh(env)).catch(() => {});
 }
 /** Populate one bounded batch, off the request path. Hashes prevent old bodies
  * from entering a new public catalog; only vectors (no article/query text) persist.
  * @param {Catalog} catalog @param {Environment} env
  */
 export async function warmEmbeddings(catalog, env) {
+	if (await loadMatrix(catalog, env)) return { remaining: 0, indexed: catalog.passages.length };
 	await refresh(env);
 	const missing = catalog.passages
 		.filter((p) => !vectors.has(passageKey(p)))
 		.map((p) => ({ text: embeddingText(p), key: passageKey(p) }));
 	let batch = [...new Map(missing.map((p) => [p.key, p])).values()].slice(0, 32);
-	if (!batch.length) return { remaining: 0, indexed: vectors.size };
+	if (!batch.length) {
+		// A complete hash snapshot may have arrived after the original publication.
+		// Repair the packed copy once per retry window, off the request path.
+		const state = matrices.get(catalog);
+		if (catalog.projection && state && env.CONTENT_MANIFEST && !state.repairAttempted) {
+			state.repairAttempted = true;
+			await publishMatrix(env.CONTENT_MANIFEST, catalog.projection.key, catalog, vectors);
+		}
+		return { remaining: 0, indexed: vectors.size };
+	}
 	// A KV snapshot can lag concurrent writers. Consult D1 for these hashes before
 	// charging for inference again; the batched lookup stays below 100 SQL bindings.
 	if (env.READ_COUNTERS) {
@@ -179,7 +255,7 @@ export async function warmEmbeddings(catalog, env) {
 		}
 		batch = batch.filter((p) => !vectors.has(p.key));
 		if (!batch.length) {
-			await publishVectorSnapshot(env);
+			await publishVectorSnapshot(env, catalog);
 			return {
 				remaining: missing.filter((p) => !vectors.has(p.key)).length,
 				indexed: vectors.size
@@ -201,7 +277,7 @@ export async function warmEmbeddings(catalog, env) {
 		.all();
 	if (!saved.success) throw new Error('Search embeddings could not persist');
 	batch.forEach((p, i) => vectors.set(p.key, result[i]));
-	await publishVectorSnapshot(env);
+	await publishVectorSnapshot(env, catalog);
 	return { remaining: missing.length - batch.length, indexed: vectors.size };
 }
 /** @type {Promise<unknown>|undefined} */
@@ -286,12 +362,19 @@ export async function semanticMatches(
 		const work = (async () => {
 			// Independent KV reads overlap; request-scoped binding wrappers do not
 			// invalidate this worker isolate's short-lived public vector cache.
-			const [, query] = await Promise.all([refresh(env), queryVector(env, q, platform?.context)]);
+			const [matrix, query] = await Promise.all([
+				passageVectors(catalog, env),
+				queryVector(env, q, platform?.context)
+			]);
 			if (!query) return null;
 			const matches = [];
 			let indexed = false;
+			let offset = 0;
 			for (const passage of catalog.passages) {
-				const vector = vectors.get(passageKey(passage));
+				const vector = matrix
+					? matrix.subarray(offset, offset + dimensions)
+					: vectors.get(passageKey(passage));
+				offset += dimensions;
 				if (!vector) continue;
 				indexed = true;
 				const score = cosine(query, vector);

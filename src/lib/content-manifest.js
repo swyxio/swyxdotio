@@ -127,9 +127,10 @@ export async function readContentCacheGeneration(store) {
 /**
  * @param {ContentManifestStore | undefined} store
  * @param {import('./types').ContentItem[]} blogposts
+ * @param {(generation:string)=>void} [onPublished]
  * @returns {Promise<boolean>}
  */
-export async function writeContentManifest(store, blogposts) {
+export async function writeContentManifest(store, blogposts, onPublished) {
 	if (!store) return false;
 	for (let attempt = 1; attempt <= CONTENT_MANIFEST_WRITE_MAX_ATTEMPTS; attempt++) {
 		try {
@@ -137,6 +138,7 @@ export async function writeContentManifest(store, blogposts) {
 			const published = new Date().toISOString();
 			await store.put(CONTENT_MANIFEST_KEY, encodeContentManifest(blogposts, published));
 			await store.put(CONTENT_CACHE_GENERATION_KEY, published);
+			onPublished?.(published);
 			return true;
 		} catch (err) {
 			if (attempt === CONTENT_MANIFEST_WRITE_MAX_ATTEMPTS) throw err;

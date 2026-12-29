@@ -1,3 +1,4 @@
+import { readContentCacheGeneration } from '$lib/content-manifest.js';
 import { dev } from '$app/environment';
 import { handleAssistantSearch } from '$lib/server/search-assistant.js';
 import { loadSearchCatalog } from '$lib/server/search-loader.js';
@@ -8,7 +9,13 @@ import { reserveAiBudget } from '$lib/server/ai-budget.js';
 export async function POST({ request, url, fetch, platform }) {
 	return handleAssistantSearch(request, url, platform?.env, {
 		dev,
-		loadCatalog: (query) => loadSearchCatalog(fetch, platform, query),
+		loadCatalog: async (query) =>
+			loadSearchCatalog(
+				fetch,
+				platform,
+				query,
+				(await readContentCacheGeneration(platform?.env?.CONTENT_MANIFEST)) ?? undefined
+			),
 		// A cold vector lookup can outlast the typeahead window.
 		// Bound it independently of the answer reservation and generation timers.
 		semantic: (catalog, text) =>

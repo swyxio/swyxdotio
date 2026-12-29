@@ -486,10 +486,15 @@ After deployment:
   types, a 900 ms repeat p95 and a 3 s single-request ceiling. Errors exit nonzero.
   Both monitors rotate the first query every 30 minutes and keep the order fixed across
   repeats. Filter API probes by `probe_position` and `index_state` (built, restored, reused or unused).
-  A cache miss can reuse a warm index. Compare client duration with `catalog_ms` and
+  Both JSON reports split actual engine states into cold (built or restored), warm (reused),
+  cached and unknown. A miss can reuse a warm engine. In PostHog, group by `engine_state`,
+  `catalog_source` and `sample_kind` within `surface = probe`. A run with
+  `cold_coverage = unobserved` provides no cold latency measurement. Treat zero samples
+  separately from a zero duration. Compare client duration with `catalog_ms` and
   `search_ms` separately. The Worker clock can stand still during synchronous work.
 - `npm run search:dialog` uses Playwright Chromium to measure input to first visible link
   and to the completed list. It checks the first target and budgets 1 s and 1.5 s at p95.
+  Any single first link or launch over 1 s or completion over 1.5 s fails the probe.
   Override the Chromium executable with `CHROMIUM_PATH` when needed.
   Both commands print JSON. Set `SEARCH_ROUNDS` to repeat, or `SEARCH_BASE` for a local worker.
   Add `-- --posthog` to send production probes to the dedicated swyx.io PostHog project.
@@ -527,16 +532,19 @@ After deployment:
   the target rank for keywords, BGE candidates, hybrid retrieval and recorded Gemma rewrites. The fixture
   stores up to 100 BGE matches per question by passage digest. Refresh those scores after a model change.
   A missing target with no baseline rank is reported as TODO. Established ranks are enforced.
-- The Worker caches public passage text and anchors under a versioned digest of the article
-  bodies for seven days. A cache miss builds from current Markdown. Bump the version in
-  `search-snapshot.js` when changing section splitting or anchor generation. After a successful manifest
-  write, both webhook refreshes and daily updates prebuild the public keyword index
-  in the background. Reads check the ordered catalog, public bodies and checksum.
-  A missing or damaged entry falls back to the live index. Bump the lexical key version
-  for tokenizer, schema or Orama changes. Run `npm run search:index -- --lexical-only`
-  to seed a new version from the published manifest without running inference or D1.
-  For verification, the first uncached text query in a fresh Worker should report
-  `X-Search-Index: restored`. Later requests usually reuse the engine or hit a ranking.
+- Webhook and daily refreshes publish a search manifest for the exact content generation
+  and bundled talks, podcasts and redirects. It contains only public records and references
+  to checksummed artifacts. Searches read the manifest, then load passages, keyword postings
+  and ordered signed-byte vectors concurrently. Title-only lookups need just the manifest.
+  Prefix queries look up postings in a sorted dictionary. Typo fallback builds the Orama
+  radix tree on demand. The complete vector matrix is immutable for its model and ordered
+  passage set. Missing vectors retain the per-hash lookup and bounded background warmup.
+  Missing or expired projections fall back to the regular content loader.
+  Bump the projection version in `search-publish.js` when projection rules change, and the
+  relevant passage, lexical or matrix version when changing its format or inputs.
+  Run `npm run search:index -- --lexical-only` to seed from published KV data without
+  GitHub, D1 or inference. The command also packs any complete existing vector snapshot.
+  Verify `X-Search-Source: projection` and `X-Search-Index: restored` on a cold text request.
 - `npm run dev` — local dev server
 - `npm run build` — production build (Cloudflare adapter)
 - `npm run lint` — lint JavaScript, TypeScript, and Svelte files

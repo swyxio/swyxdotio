@@ -1,7 +1,7 @@
 import { chromium } from '@playwright/test';
 import { caseName, searchCases } from '../src/lib/search-cases.js';
 import { captureSearchBatch, searchEvent, searchPhases } from '../src/lib/search-metrics.js';
-import { percentiles, probeOrder, probeTimings } from './search-monitor.mjs';
+import { engineCoverage, percentiles, probeOrder, probeTimings } from './search-monitor.mjs';
 
 // Replay the same six lookups per fresh dialog, measuring selectable and enriched
 // results separately. No cookies, third-party analytics or persistent browser profile.
@@ -23,7 +23,8 @@ try {
 			// Capture our own bounded client spans locally. Never send a probe as a reader.
 			if (route.request().url() === base + '/api/search/timing') {
 				const v = route.request().postDataJSON();
-				if (v?.surface === 'dialog' && !v.kind && v.name === expected) readerPhases = searchPhases(v.phases);
+				if (v?.surface === 'dialog' && !v.kind && v.name === expected)
+					readerPhases = searchPhases(v.phases);
 				return route.abort();
 			}
 			const url = new URL(route.request().url());
@@ -128,6 +129,9 @@ try {
 const failures = rows.filter((row) => row.status !== 'ok');
 const first = percentiles(rows.map((row) => row.first).filter(Number.isFinite));
 const done = percentiles(rows.map((row) => row.done));
-console.log(JSON.stringify({ first, done, failures, rows }, null, 2));
+const coverage = engineCoverage(rows);
+for (const event of batch) event.properties.cold_coverage = coverage.cold_coverage;
+const stalls = rows.filter((row) => row.first > 1000 || row.open_ms > 1000 || row.done > 1500);
+console.log(JSON.stringify({ first, done, failures, stalls, coverage, rows }, null, 2));
 if (report) await captureSearchBatch(batch);
-if (failures.length || first.p95 > 1000 || done.p95 > 1500) process.exitCode = 1;
+if (failures.length || stalls.length || first.p95 > 1000 || done.p95 > 1500) process.exitCode = 1;

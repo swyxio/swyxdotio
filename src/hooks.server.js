@@ -94,7 +94,8 @@ export async function handle({ event, resolve }) {
 	const cacheRequest = new Request(cacheUrl.toString(), event.request);
 
 	// Cache reads must never break the request — fall through to render on any error.
-	if (cacheable) {
+	// Search rankings have their own generation-aware cache and always return no-store.
+	if (cacheable && cacheUrl.pathname !== '/api/search') {
 		try {
 			const hit = await cache.match(cacheRequest);
 			if (hit) return toClientResponse(hit, preservePublicCache);

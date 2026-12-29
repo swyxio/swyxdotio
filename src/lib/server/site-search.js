@@ -7,12 +7,14 @@ import { publicContentUrl } from '../sitemap.js';
 import { COMMON_DESTINATIONS, exactDestination, normalizeSearch } from '../site-search.js';
 import { extractContentDescription } from '../content-description.js';
 import {
+	checksum,
+	readPublishedBodies,
 	compileBodies,
 	loadBodies,
 	bodyKey,
 	lexicalKey,
-	readLexical,
-	writeLexical
+	readArtifact,
+	writeArtifact
 } from './search-snapshot.js';
 import { createIdeasSearchSnippet } from '../ideas-search-snippet.js';
 /** @typedef {import('../site-search.js').SearchResult} SearchResult */
@@ -120,6 +122,8 @@ function buildPassages(records, articles) {
 			...body
 		].entries()) {
 			const id = String(passages.length);
+			/** @type {string|undefined} */
+			let normalized;
 			passages.push({
 				id,
 				record,
@@ -127,9 +131,11 @@ function buildPassages(records, articles) {
 				heading: passage.heading,
 				anchor: passage.anchor,
 				metadata: index === 0,
-				searchable: normalizeSearch(
-					[record.title, ...record.tags, passage.heading, passage.text].join('\n')
-				)
+				get searchable() {
+					return (normalized ??= normalizeSearch(
+						[record.title, ...record.tags, passage.heading, passage.text].join('\n')
+					));
+				}
 			});
 		}
 		byRecord.set(record, passages.slice(start));
@@ -194,8 +200,12 @@ function publicArticles(records, items = []) {
 export function createSearchIndex(records, items = []) {
 	return lazyIndex(records, publicArticles(records, items));
 }
-/** @param {SearchResult[]} records @param {Map<string,string>} articles */
-function lazyIndex(records, articles) {
+/** @param {import('./search-snapshot.js').Projection} projection */
+export function publishedSearchIndex(projection) {
+	return lazyIndex(projection.records, new Map(), projection);
+}
+/** @param {SearchResult[]} records @param {Map<string,string>} articles @param {import('./search-snapshot.js').Projection} [projection] */
+function lazyIndex(records, articles, projection) {
 	/** @type {ReturnType<typeof buildPassages> | undefined} */
 	let body;
 	/** @type {ReturnType<typeof buildEngine> | undefined} */
@@ -208,7 +218,7 @@ function lazyIndex(records, articles) {
 	let snapshot;
 	let restored = false;
 	/** @type {string|undefined} */
-	let fingerprint;
+	let fingerprint = projection?.body;
 	const bodiesKey = () => (fingerprint ??= bodyKey(articles));
 	function getEngine() {
 		if (engine) return engine;
@@ -230,36 +240,58 @@ function lazyIndex(records, articles) {
 	/** @param {ReturnType<typeof compileBodies>} [prebuilt] */
 	function getBody(prebuilt) {
 		if (!body) {
+			if (projection && !prebuilt) throw new Error('Search passages not prepared');
 			body = buildPassages(records, prebuilt ?? compileBodies(articles));
 		}
 		return body;
 	}
 	return {
 		records,
+		projection,
 		/** @param {Parameters<typeof loadBodies>[1]} store @param {Parameters<typeof loadBodies>[2]} [context]
 		 * @param {boolean} [lexical] */
 		async prepare(store, context, lexical = false) {
 			if (body && (!lexical || engine || fetching)) return lexical ? fetching : undefined;
 			const key = bodiesKey();
-			loading ??= loadBodies(articles, store, context, key).then((rows) => {
-				getBody(rows);
+			loading ??= (
+				projection
+					? readPublishedBodies(store, projection)
+					: loadBodies(articles, store, context, key)
+			).then((rows) => {
+				const { passages } = getBody(rows);
+				if (projection && passages.length !== projection.passages) {
+					body = undefined;
+					throw new Error('Invalid search passage count');
+				}
 			});
 			if (lexical && !engine) {
 				// Independent KV reads. Never serialize the index fetch behind passage I/O.
-				fetching ??= readLexical(store, lexicalKey(key, records)).then((data) => {
-					if (!engine) snapshot = data;
-				});
+				fetching ??= readArtifact(store, projection?.key ?? lexicalKey(key, records)).then(
+					(data) => {
+						if (!engine) snapshot = data;
+					}
+				);
 			}
 			await Promise.all([loading, lexical && fetching]);
 		},
 		/** @param {Parameters<typeof loadBodies>[1]} store */
 		async publish(store) {
-			await this.prepare(store);
-			const key = lexicalKey(bodiesKey(), records);
+			// Reissue both artifacts together so a frequently republished manifest
+			// cannot outlive the passage data that it references.
+			const rows = compileBodies(articles);
+			getBody(rows);
+			const bodyKey = bodiesKey();
+			const raw = JSON.stringify({ key: bodyKey, entries: [...rows] });
+			const key = lexicalKey(bodyKey, records);
 			const data = JSON.stringify(savePostings(getEngine().data.index));
-			await writeLexical(store, key, data);
+			await Promise.all([
+				store.put(bodyKey, raw, { expirationTtl: 7 * 86400 }),
+				writeArtifact(store, key, data)
+			]);
 			return {
 				key,
+				body: bodyKey,
+				digest: checksum(bodyKey, raw),
 				passages: getBody().passages.length,
 				bytes: new TextEncoder().encode(data).length
 			};
