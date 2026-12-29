@@ -11,6 +11,7 @@ export const CHAT_RETENTION_MS = 48 * 60 * 60 * 1000;
 export const CHAT_HISTORY_LIMIT = 150;
 export const CHAT_FRAME_LIMIT = 4096;
 export const CHAT_MESSAGE_LIMIT = 500;
+const MUTE_MS = 60 * 60 * 1000;
 const MESSAGE_INTERVAL_MS = 3000;
 const ROOM_LIMIT = 256;
 const TEXT_CONTROL = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u;
@@ -26,30 +27,47 @@ export function parseChatMessage(raw) {
 		return null;
 	try {
 		const frame = JSON.parse(raw);
-		if (!frame || !['message', 'identify'].includes(frame.type)) return null;
+		if (!frame || !['message', 'identify', 'delete', 'mute'].includes(frame.type)) return null;
 		const { requestId, ownerToken, ownerHandle } = frame;
 		if (typeof requestId !== 'string' || !REQUEST_ID.test(requestId)) return null;
 		const invalid = {
 			error: 'Please use a name and a message within the character limits.',
 			requestId
 		};
+		if (frame.type === 'mute' || frame.type === 'delete') {
+			if (
+				typeof ownerToken !== 'string' ||
+				typeof frame.id !== 'string' ||
+				!REQUEST_ID.test(frame.id)
+			)
+				return invalid;
+			return { requestId, action: frame.type, id: frame.id, ownerToken };
+		}
 		const identify = frame.type === 'identify';
 		if (!identify && typeof frame.text !== 'string') return null;
 		const text = identify ? null : frame.text.trim();
 		if (!identify && (!text || text.length > CHAT_MESSAGE_LIMIT || TEXT_CONTROL.test(text)))
 			return invalid;
-		if (!identify && typeof ownerToken === 'string') return { requestId, ownerToken, text };
+		if (text && text.includes('___'))
+			return { error: 'Fill in the blanks before sending.', requestId };
+		const reply = {};
+		if (!identify && frame.replyTo !== undefined) {
+			if (typeof frame.replyTo !== 'string' || !REQUEST_ID.test(frame.replyTo)) return invalid;
+			reply.replyTo = frame.replyTo;
+		}
+		if (!identify && typeof ownerToken === 'string')
+			return { requestId, ownerToken, text, ...reply };
 		if (
 			typeof ownerHandle === 'string' &&
 			ownerHandle.length &&
 			ownerHandle.length <= CHAT_NICK_LIMIT
 		)
-			return { requestId, ownerHandle, text };
+			return { requestId, ownerHandle, text, ...reply };
 		if (identify || ownerHandle !== undefined || typeof frame.nick !== 'string') return invalid;
 		const nick = normalizeGuestNick(frame.nick);
 		if (!nick && frame.nick.length <= CHAT_NICK_LIMIT && isReservedChatNick(frame.nick))
-			return { requestId, ownerHandle: frame.nick, text };
-		return nick ? { requestId, nick, text } : invalid;
+			return { requestId, ownerHandle: frame.nick, text, ...reply };
+		return nick ? { requestId, nick, text, ...reply } : invalid;
 	} catch {
 		return null;
 	}
@@ -84,6 +102,12 @@ export class ChatRoom {
 				'ALTER TABLE chat_messages ADD COLUMN is_owner INTEGER NOT NULL DEFAULT 0'
 			);
 		}
+		if (!columns.some((column) => column.name === 'reply_to')) {
+			this.ctx.storage.sql.exec('ALTER TABLE chat_messages ADD COLUMN reply_to TEXT');
+		}
+		this.ctx.storage.sql.exec(
+			'CREATE TABLE IF NOT EXISTS chat_mutes (nick TEXT PRIMARY KEY, until_ms INTEGER NOT NULL)'
+		);
 		this.ctx.storage.sql.exec(
 			'CREATE INDEX IF NOT EXISTS chat_messages_created_at ON chat_messages(created_at)'
 		);
@@ -94,12 +118,13 @@ export class ChatRoom {
 		this.deleteExpired(Date.now());
 		return this.ctx.storage.sql
 			.exec(
-				'SELECT id, nick, text, created_at AS createdAt, is_owner FROM chat_messages ORDER BY created_at DESC, id DESC LIMIT ?',
+				'SELECT id, nick, text, created_at AS createdAt, is_owner, reply_to FROM chat_messages ORDER BY created_at DESC, id DESC LIMIT ?',
 				CHAT_HISTORY_LIMIT
 			)
 			.toArray()
 			.reverse()
-			.map(({ is_owner, ...row }) => ({
+			.map(({ is_owner, reply_to, ...row }) => ({
+				...(reply_to ? { replyTo: reply_to } : {}),
 				...row,
 				nick: is_owner ? OWNER_NICK : normalizeGuestNick(row.nick) || 'guest',
 				owner: is_owner === 1
@@ -154,7 +179,10 @@ export class ChatRoom {
 			send(socket, { type: 'error', requestId: input.requestId, message: input.error });
 			return;
 		}
-		if (this.pendingSockets.has(socket) || now - attachment.lastMessageAt < MESSAGE_INTERVAL_MS) {
+		if (
+			this.pendingSockets.has(socket) ||
+			(!('action' in input) && now - attachment.lastMessageAt < MESSAGE_INTERVAL_MS)
+		) {
 			send(socket, {
 				type: 'error',
 				requestId: input.requestId,
@@ -177,6 +205,48 @@ export class ChatRoom {
 			// Count failed owner attempts against the same per-address limit as sends.
 			const token = 'ownerHandle' in input ? issueOwnerToken(this.env, input.ownerHandle) : null;
 			const owner = Boolean(token) || validOwnerToken(this.env, input.ownerToken);
+			if ('action' in input) {
+				if (!owner) {
+					send(socket, {
+						type: 'error',
+						requestId: input.requestId,
+						message: 'Only the verified owner can moderate chat.'
+					});
+					return;
+				}
+				const target = this.ctx.storage.sql
+					.exec(
+						'SELECT nick, is_owner FROM chat_messages WHERE id = ? AND created_at > ?',
+						input.id,
+						Date.now() - CHAT_RETENTION_MS
+					)
+					.toArray()[0];
+				if (!target || (input.action === 'mute' && target.is_owner)) {
+					send(socket, {
+						type: 'error',
+						requestId: input.requestId,
+						message: 'This message cannot be moderated.'
+					});
+					return;
+				}
+				if (input.action === 'delete') {
+					this.ctx.storage.sql.exec('DELETE FROM chat_messages WHERE id = ?', input.id);
+					for (const peer of this.ctx.getWebSockets())
+						send(peer, { type: 'deleted', id: input.id });
+				} else {
+					// Guest names are unverified. Never expose or store the connection rate key.
+					const due = Date.now() + MUTE_MS;
+					const alarm = await this.ctx.storage.getAlarm();
+					if (alarm === null || alarm > due) await this.ctx.storage.setAlarm(due);
+					this.ctx.storage.sql.exec(
+						'INSERT OR REPLACE INTO chat_mutes (nick, until_ms) VALUES (?, ?)',
+						target.nick.normalize('NFKC').toLowerCase(),
+						due
+					);
+				}
+				send(socket, { type: 'ack', requestId: input.requestId, action: input.action });
+				return;
+			}
 			if (!input.nick && !owner) {
 				send(socket, {
 					type: 'error',
@@ -195,20 +265,59 @@ export class ChatRoom {
 			const due = now + CHAT_RETENTION_MS;
 			const existing = await this.ctx.storage.getAlarm();
 			if (existing === null || existing > due) await this.ctx.storage.setAlarm(due);
+			// Validate immediately before writing so a deleted parent cannot be quoted.
+			const createdAt = Date.now();
+			if (
+				!owner &&
+				this.ctx.storage.sql
+					.exec(
+						'SELECT 1 FROM chat_mutes WHERE nick = ? AND until_ms > ?',
+						input.nick.normalize('NFKC').toLowerCase(),
+						createdAt
+					)
+					.toArray().length
+			) {
+				send(socket, {
+					type: 'error',
+					requestId: input.requestId,
+					message: 'This nickname has been muted by the owner for up to an hour.'
+				});
+				return;
+			}
+			if (
+				input.replyTo &&
+				!this.ctx.storage.sql
+					.exec(
+						'SELECT 1 FROM chat_messages WHERE id = ? AND created_at > ?',
+						input.replyTo,
+						createdAt - CHAT_RETENTION_MS
+					)
+					.toArray().length
+			) {
+				send(socket, {
+					type: 'error',
+					requestId: input.requestId,
+					message:
+						'The original message is no longer available. Cancel the reply to send separately.'
+				});
+				return;
+			}
 			const message = {
+				...(input.replyTo ? { replyTo: input.replyTo } : {}),
 				id: crypto.randomUUID(),
 				nick: owner ? OWNER_NICK : input.nick,
 				owner,
 				text: input.text,
-				createdAt: Date.now()
+				createdAt
 			};
 			this.ctx.storage.sql.exec(
-				'INSERT INTO chat_messages (id, nick, text, created_at, is_owner) VALUES (?, ?, ?, ?, ?)',
+				'INSERT INTO chat_messages (id, nick, text, created_at, is_owner, reply_to) VALUES (?, ?, ?, ?, ?, ?)',
 				message.id,
 				message.nick,
 				message.text,
 				message.createdAt,
-				Number(owner)
+				Number(owner),
+				input.replyTo ?? null
 			);
 			// Only successful sends start the cooldown. Re-read the attachment to
 			// preserve frame-limit updates from any overlapping rejected send.
@@ -260,6 +369,7 @@ export class ChatRoom {
 	}
 
 	deleteExpired(now) {
+		this.ctx.storage.sql.exec('DELETE FROM chat_mutes WHERE until_ms <= ?', now);
 		this.ctx.storage.sql.exec(
 			'DELETE FROM chat_messages WHERE created_at <= ?',
 			now - CHAT_RETENTION_MS
@@ -268,10 +378,13 @@ export class ChatRoom {
 
 	async alarm() {
 		this.deleteExpired(Date.now());
-		const oldest = this.ctx.storage.sql
-			.exec('SELECT MIN(created_at) AS createdAt FROM chat_messages')
-			.one().createdAt;
-		if (oldest !== null) await this.ctx.storage.setAlarm(oldest + CHAT_RETENTION_MS);
+		const next = this.ctx.storage.sql
+			.exec(
+				'SELECT MIN(due) AS due FROM (SELECT MIN(created_at) + ? AS due FROM chat_messages UNION ALL SELECT MIN(until_ms) FROM chat_mutes)',
+				CHAT_RETENTION_MS
+			)
+			.one().due;
+		if (next !== null) await this.ctx.storage.setAlarm(next);
 	}
 
 	webSocketClose(socket, code) {

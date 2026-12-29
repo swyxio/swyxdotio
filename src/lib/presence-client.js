@@ -3,6 +3,7 @@ import { PRESENCE_MODES, PRESENCE_REACTIONS } from './presence-contracts.js';
 
 export { PRESENCE_REACTIONS } from './presence-contracts.js';
 
+export const PRESENCE_PREFERENCES_KEY = 'swyx:live-readers:cursors:v1';
 export const PRESENCE_VISIBILITY_KEY = 'swyx:live-readers:hidden:v1';
 export const PRESENCE_ADMISSION_PREFIX = 'swyx:live-readers:admitted:v1:';
 export const PRESENCE_SHARE_REQUEST_EVENT = 'swyx:open-share-menu';
@@ -30,6 +31,9 @@ export function clearReaderFollow() {
 	pendingReader = null;
 }
 
+/** @typedef {{ cursors: boolean, sharing: boolean, positions: boolean }} PresencePreferences */
+export const QUIET_PRESENCE = { cursors: false, sharing: false, positions: false };
+
 /** @typedef {'d' | 'r' | 't'} PresenceMode */
 /** @typedef {[number, number, number, number]} PresenceAnchor */
 /**
@@ -47,7 +51,7 @@ export function clearReaderFollow() {
  * @property {number} celebrationAt
  */
 /**
- * @typedef {{ pageKey: string | null, hidden: boolean, admitted: boolean, connected: boolean,
+ * @typedef {{ pageKey: string | null, hidden: boolean, preferences: PresencePreferences, ownerOnline: boolean, wave: string, admitted: boolean, connected: boolean,
  * stopped: boolean, pages: { key: string, path: string | null, title: string, count: number,
  * readers: { id: string, nick: string }[] }[],
  * otherCount: number }} PresenceSummary

@@ -110,7 +110,8 @@ function makeJoinFrame(peer) {
 }
 
 function sitewideReaderFrame(peer) {
-	if (peer.owner) return [V, 'u', peer.id, peer.pageKey, OWNER_NICK, true];
+	if (peer.owner && peer.ownerUntil > Date.now())
+		return [V, 'u', peer.id, peer.pageKey, OWNER_NICK, true];
 	return [
 		V,
 		'u',
@@ -193,9 +194,11 @@ export class PresenceRoom {
 		}
 	}
 
-	broadcast(frame, except = null, tag = null) {
-		for (const socket of this.roomPeers(tag)) {
-			if (socket !== except) send(socket, frame);
+	// Keep the roster sitewide, but only send positions to other opt-ins on this page.
+	broadcastCursor(frame, except, cursorTag) {
+		if (!cursorTag) return;
+		for (const socket of this.ctx.getWebSockets(cursorTag)) {
+			if (socket !== except && isConnected(socket)) send(socket, frame);
 		}
 	}
 
@@ -293,8 +296,12 @@ export class PresenceRoom {
 				}
 			}
 		}
+		const cursorTag = `cursors:${tag}`;
+		const share = url.searchParams.get('share') === '1';
+		const view = url.searchParams.get('view') === '1';
 		const peer = {
 			id,
+			cursorTag: share ? cursorTag : null,
 			pageKey,
 			nick: `reader${id.slice(0, 4)}`,
 			pageTitle: currentTitle,
@@ -306,7 +313,10 @@ export class PresenceRoom {
 			mode: 'd'
 		};
 
-		this.ctx.acceptWebSocket(server, rateKey ? [tag, `address:${rateKey}`] : [tag]);
+		const tags = [tag];
+		if (rateKey) tags.push(`address:${rateKey}`);
+		if (view) tags.push(cursorTag);
+		this.ctx.acceptWebSocket(server, tags);
 		server.serializeAttachment(peer);
 		this.rateStates.set(id, createPresenceRateState());
 		this.report('connections');
@@ -314,11 +324,13 @@ export class PresenceRoom {
 		// Snapshot rows are chunked one-per-frame so the protocol's strict 128-byte
 		// frame ceiling still holds for a full 32-reader room.
 		send(server, [V, 'w', peer.id, [peerRow(peer)]]);
-		for (const socket of pagePeers) {
-			if (socket === server) continue;
-			const existingPeer = socketAttachment(socket);
-			if (existingPeer) send(server, [V, 's', [peerRow(existingPeer)]]);
+		if (view) {
+			for (const socket of pagePeers) {
+				const existingPeer = socketAttachment(socket);
+				if (existingPeer?.cursorTag === cursorTag) send(server, [V, 's', [peerRow(existingPeer)]]);
+			}
 		}
+		if (share) this.broadcastCursor(makeJoinFrame(peer), server, cursorTag);
 		const counts = this.sitewideCounts();
 		for (const [key, row] of counts)
 			sendSitewide(server, sitewidePageFrame(key, row.count, row.title));
@@ -328,7 +340,6 @@ export class PresenceRoom {
 			if (other?.pageKey) sendSitewide(server, sitewideReaderFrame(other));
 		}
 		sendSitewide(server, [V, 'g']);
-		this.broadcast(makeJoinFrame(peer), server, tag);
 		this.broadcastSitewide(pageKey, counts.get(pageKey) ?? { count: 0, title: '' }, server);
 		this.broadcastReader(sitewideReaderFrame(peer), server);
 
@@ -367,16 +378,17 @@ export class PresenceRoom {
 		}
 
 		if (message.type === 'position') {
+			if (!peer.cursorTag) return;
 			peer.x = message.x;
 			peer.y = message.y;
 			peer.mode = message.mode;
 			if (message.anchor) peer.anchor = message.anchor;
 			else delete peer.anchor;
 			socket.serializeAttachment(peer);
-			this.broadcast(
+			this.broadcastCursor(
 				[V, 'm', peer.id, peer.x, peer.y, peer.mode, ...(peer.anchor || [])],
 				socket,
-				peer.roomTag
+				peer.cursorTag
 			);
 			return;
 		}
@@ -385,12 +397,15 @@ export class PresenceRoom {
 			const owner = message.type === 'owner';
 			if (owner && !validOwnerToken(this.env, message.token)) return;
 			const nick = owner ? OWNER_NICK : message.nick;
-			if (peer.nick === nick && Boolean(peer.owner) === owner) return;
+			const ownerUntil = owner ? Number(message.token.split('.')[0]) : 0;
+			if (peer.nick === nick && (peer.ownerUntil || 0) === ownerUntil) return;
 			const now = Date.now();
 			if (now - state.nickAt < PRESENCE_NICK_INTERVAL_MS) return;
 			state.nickAt = now;
 			peer.nick = nick;
 			peer.owner = owner;
+			peer.ownerUntil = ownerUntil;
+			if (owner) this.ctx.waitUntil(this.scheduleExpiry(ownerUntil));
 			socket.serializeAttachment(peer);
 			if (peer.pageKey) this.broadcastReader(sitewideReaderFrame(peer), socket);
 			return;
@@ -400,14 +415,40 @@ export class PresenceRoom {
 			const now = Date.now();
 			if (now - state.reactionAt < REACTION_INTERVAL_MS) return;
 			state.reactionAt = now;
-			this.broadcast([V, 'r', peer.id, message.reaction], null, peer.roomTag);
+			// A deliberate wave is page scoped and carries no position.
+			for (const recipient of this.roomPeers(peer.roomTag)) {
+				send(recipient, [V, 'r', peer.id, message.reaction]);
+			}
 			return;
 		}
 
 		if (message.type === 'share' && !state.shared) {
 			state.shared = true;
-			this.broadcast([V, 'c', peer.id], socket, peer.roomTag);
+			this.broadcastCursor([V, 'c', peer.id], socket, peer.cursorTag);
 		}
+	}
+
+	async scheduleExpiry(expiry) {
+		const current = await this.ctx.storage.getAlarm();
+		if (current === null || current > expiry) await this.ctx.storage.setAlarm(expiry);
+	}
+
+	async alarm() {
+		let next = Infinity;
+		for (const socket of this.peers) {
+			const peer = socketAttachment(socket);
+			if (!peer?.owner) continue;
+			if (peer.ownerUntil > Date.now()) {
+				next = Math.min(next, peer.ownerUntil);
+				continue;
+			}
+			peer.owner = false;
+			peer.ownerUntil = 0;
+			peer.nick = `reader${peer.id.slice(0, 4)}`;
+			socket.serializeAttachment(peer);
+			this.broadcastReader(sitewideReaderFrame(peer), socket);
+		}
+		if (Number.isFinite(next)) await this.ctx.storage.setAlarm(next);
 	}
 
 	webSocketClose(socket, code) {
@@ -428,7 +469,7 @@ export class PresenceRoom {
 		this.removedSockets.add(socket);
 		this.legacyPeers = this.legacyPeers.filter((legacy) => legacy !== socket);
 		this.rateStates.delete(peer.id);
-		this.broadcast([V, 'l', peer.id], socket, peer.roomTag);
+		this.broadcastCursor([V, 'l', peer.id], socket, peer.cursorTag);
 		if (peer.pageKey) {
 			this.broadcastReader([V, 'q', peer.id], socket);
 			const row = this.sitewideCounts(socket).get(peer.pageKey) ?? { count: 0, title: '' };

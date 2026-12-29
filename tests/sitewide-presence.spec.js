@@ -21,6 +21,8 @@ function mockReaders(messages = []) {
 	/** @type {Set<import('@playwright/test').WebSocketRoute>} */
 	const chatSockets = new Set();
 	let sequence = 0;
+	let movement = 0;
+	let query = new URLSearchParams();
 	/** @param {MockReader} reader */
 	const row = (reader) => [
 		reader.id,
@@ -40,13 +42,21 @@ function mockReaders(messages = []) {
 	};
 
 	/** @param {import('@playwright/test').BrowserContext} context */
-	async function install(context) {
+	async function install(context, optIn = false) {
+		if (optIn)
+			await context.addInitScript(() =>
+				localStorage.setItem(
+					'swyx:live-readers:cursors:v1',
+					JSON.stringify({ cursors: true, sharing: true, positions: true })
+				)
+			);
 		await context.routeWebSocket('**/api/chat', (socket) => {
 			chatSockets.add(socket);
 			socket.send(JSON.stringify({ type: 'history', messages }));
 			socket.onClose(() => chatSockets.delete(socket));
 		});
 		await context.routeWebSocket('**/api/presence/*', (socket) => {
+			query = new URL(socket.url()).searchParams;
 			const key = decodeURIComponent(new URL(socket.url()).pathname.split('/').pop() || '');
 			const id = `${(++sequence).toString(16).padStart(4, '0')}abcd`;
 			const existing = [...readers.values()];
@@ -86,6 +96,7 @@ function mockReaders(messages = []) {
 					return;
 				}
 				if (frame[1] !== 'p') return;
+				movement++;
 				[reader.x, reader.y, reader.mode] = frame.slice(2, 5);
 				reader.anchor = frame.length === 9 ? frame.slice(5, 9) : null;
 				for (const peer of readers.values()) {
@@ -108,6 +119,8 @@ function mockReaders(messages = []) {
 	return {
 		install,
 		count: () => readers.size,
+		moves: () => movement,
+		options: () => query,
 		/** @param {string} nick */
 		position: (nick) => {
 			const reader = [...readers.values()].find((item) => item.nick === nick);
@@ -142,13 +155,13 @@ test('following a named reader jumps to their cursor across pages and on the sam
 }) => {
 	await page.setViewportSize({ width: 1100, height: 850 });
 	const readers = mockReaders();
-	await readers.install(context);
+	await readers.install(context, true);
 	await context.addInitScript(() => localStorage.setItem('swyx:chat:nick:v1', 'Alice'));
 	await page.goto(`${baseUrl}/america250`);
 	const chat = await openChat(page);
 	const otherContext = await browser.newContext({ viewport: { width: 1100, height: 850 } });
 	try {
-		await readers.install(otherContext);
+		await readers.install(otherContext, true);
 		await otherContext.addInitScript(() => localStorage.setItem('swyx:chat:nick:v1', 'Bob'));
 		const other = await otherContext.newPage();
 		await other.goto(`${baseUrl}/learn-in-public`);
@@ -244,8 +257,8 @@ test('following a named reader jumps to their cursor across pages and on the sam
 		await departedBob.click();
 		await readers.close('article:learn-in-public', 1008);
 		await expect(page).toHaveURL(/\/learn-in-public$/);
-		await expect(page.getByRole('button', { name: 'Open swyx.irc chat' })).toContainText(
-			'0 others here',
+		await expect(page.getByRole('button', { name: 'Live reader settings' })).toContainText(
+			'0 readers',
 			{ timeout: 10_000 }
 		);
 		expect(await page.evaluate(() => window.scrollY)).toBe(0);
@@ -257,12 +270,12 @@ test('following a named reader jumps to their cursor across pages and on the sam
 test('scrolling cancels a pending cross-page follow', async ({ browser, page, context }) => {
 	await page.setViewportSize({ width: 1100, height: 850 });
 	const readers = mockReaders();
-	await readers.install(context);
+	await readers.install(context, true);
 	await page.goto(`${baseUrl}/america250`);
 	const chat = await openChat(page);
 	const otherContext = await browser.newContext({ viewport: { width: 1100, height: 850 } });
 	try {
-		await readers.install(otherContext);
+		await readers.install(otherContext, true);
 		await otherContext.addInitScript(() => localStorage.setItem('swyx:chat:nick:v1', 'Bob'));
 		const other = await otherContext.newPage();
 		await other.goto(`${baseUrl}/learn-in-public`);
@@ -304,7 +317,7 @@ test('textless media anchors identify public sources without query strings', asy
 }) => {
 	await page.setViewportSize({ width: 1100, height: 850 });
 	const readers = mockReaders();
-	await readers.install(context);
+	await readers.install(context, true);
 	await context.addInitScript(() => localStorage.setItem('swyx:chat:nick:v1', 'Alice'));
 	await page.goto(`${baseUrl}/learn-in-public`);
 	await expect.poll(() => readers.count(), { timeout: 10_000 }).toBe(1);
@@ -369,7 +382,7 @@ test('following a mobile reader centers the matching article passage on desktop'
 }) => {
 	await page.setViewportSize({ width: 1100, height: 850 });
 	const readers = mockReaders();
-	await readers.install(context);
+	await readers.install(context, true);
 	await page.goto(`${baseUrl}/america250`);
 	const chat = await openChat(page);
 	const mobileContext = await browser.newContext({
@@ -378,7 +391,7 @@ test('following a mobile reader centers the matching article passage on desktop'
 		hasTouch: true
 	});
 	try {
-		await readers.install(mobileContext);
+		await readers.install(mobileContext, true);
 		await mobileContext.addInitScript(() => localStorage.setItem('swyx:chat:nick:v1', 'Bob'));
 		const mobile = await mobileContext.newPage();
 		await mobile.goto(`${baseUrl}/learn-in-public`);
@@ -432,7 +445,7 @@ test('following a mobile reader on the homepage finds the same section', async (
 }) => {
 	await page.setViewportSize({ width: 1100, height: 850 });
 	const readers = mockReaders();
-	await readers.install(context);
+	await readers.install(context, true);
 	await page.goto(`${baseUrl}/america250`);
 	const chat = await openChat(page);
 	const mobileContext = await browser.newContext({
@@ -441,7 +454,7 @@ test('following a mobile reader on the homepage finds the same section', async (
 		hasTouch: true
 	});
 	try {
-		await readers.install(mobileContext);
+		await readers.install(mobileContext, true);
 		await mobileContext.addInitScript(() => localStorage.setItem('swyx:chat:nick:v1', 'Bob'));
 		const mobile = await mobileContext.newPage();
 		await mobile.goto(`${baseUrl}/`);
@@ -490,7 +503,7 @@ async function openChat(page) {
 	return chat;
 }
 
-test('hover timestamps leave room for messages, with a keyboard option to show them', async ({
+test('relative times are visible, with a keyboard option for exact times', async ({
 	page,
 	context
 }) => {
@@ -503,18 +516,18 @@ test('hover timestamps leave room for messages, with a keyboard option to show t
 	const message = chat.locator('.chat-message').filter({ hasText: 'hello!' });
 	const timestamp = message.locator('time');
 	await expect(timestamp).toHaveAttribute('datetime', new Date(createdAt).toISOString());
-	await expect(timestamp).toHaveCSS('position', 'absolute');
-	await expect(message).toHaveAttribute('title', (await timestamp.textContent()) || '');
+	await expect(timestamp).toHaveText('just now');
+	await expect(message).toHaveAttribute('title', /\d+:\d+/);
 	const before = await message.locator('.chat-nick').boundingBox();
 	await message.hover();
 	const after = await message.locator('.chat-nick').boundingBox();
 	expect(after).toEqual(before);
 	await chat.locator('summary[aria-label="Chat information"]').click();
-	const showTimestamps = chat.getByRole('checkbox', { name: 'Show timestamps' });
+	const showTimestamps = chat.getByRole('checkbox', { name: 'Show exact timestamps' });
 	await showTimestamps.focus();
 	await page.keyboard.press('Space');
 	await expect(showTimestamps).toBeChecked();
-	await expect(timestamp).toHaveCSS('position', 'static');
+	await expect(timestamp).toHaveText(/\d+:\d+/);
 	await expect(message).not.toHaveAttribute('title');
 });
 
@@ -533,10 +546,10 @@ test('touchscreen readers can show timestamps from chat information', async ({ b
 		await page.goto(`${baseUrl}/america250`);
 		const chat = await openChat(page);
 		const timestamp = chat.locator('.chat-message time');
-		await expect(timestamp).toHaveCSS('position', 'absolute');
+		await expect(timestamp).toHaveText('just now');
 		await chat.locator('summary[aria-label="Chat information"]').tap();
-		await chat.getByRole('checkbox', { name: 'Show timestamps' }).tap();
-		await expect(timestamp).toHaveCSS('position', 'static');
+		await chat.getByRole('checkbox', { name: 'Show exact timestamps' }).tap();
+		await expect(timestamp).toHaveText(/\d+:\d+/);
 	} finally {
 		await context.close();
 	}
@@ -549,7 +562,7 @@ test('sitewide readers exclude self, link to other pages, and show same-page cur
 }) => {
 	await page.setViewportSize({ width: 1100, height: 850 });
 	const readers = mockReaders([{ id: 'old', nick: 'Caro', text: 'hello', createdAt: Date.now() }]);
-	await readers.install(context);
+	await readers.install(context, true);
 	await context.addInitScript(() => localStorage.setItem('swyx:chat:nick:v1', 'Alice'));
 	await page.goto(`${baseUrl}/america250`);
 	const chat = await openChat(page);
@@ -558,7 +571,9 @@ test('sitewide readers exclude self, link to other pages, and show same-page cur
 	});
 	const presenceButton = page.getByRole('button', { name: 'Close swyx.irc chat' });
 	await expect(presenceButton).toBeVisible();
-	await expect(presenceButton).toContainText('0 others here');
+	await expect(page.getByRole('button', { name: 'Live reader settings' })).toContainText(
+		'0 readers'
+	);
 	const launcherBox = await presenceButton.boundingBox();
 	if (!launcherBox) throw new Error('Presence launcher was not visible');
 	expect(launcherBox.x + launcherBox.width).toBeGreaterThan(1100 - 40);
@@ -567,14 +582,16 @@ test('sitewide readers exclude self, link to other pages, and show same-page cur
 
 	const otherContext = await browser.newContext({ viewport: { width: 1100, height: 850 } });
 	try {
-		await readers.install(otherContext);
+		await readers.install(otherContext, true);
 		await otherContext.addInitScript(() => localStorage.setItem('swyx:chat:nick:v1', 'Bob'));
 		const other = await otherContext.newPage();
 		await other.goto(`${baseUrl}/learn-in-public`);
 		await expect(chat.getByRole('button', { name: '1 other reader online' })).toBeVisible({
 			timeout: 10_000
 		});
-		await expect(presenceButton).toContainText('1 other here');
+		await expect(page.getByRole('button', { name: 'Live reader settings' })).toContainText(
+			'1 reader'
+		);
 		const readingNow = chat.getByRole('region', { name: 'Readers and their pages' });
 		const inlinePageLink = readingNow.getByRole('link', { name: 'Learn in Public', exact: true });
 		await expect(readingNow.getByText('Bob', { exact: true })).toBeVisible();
@@ -602,7 +619,7 @@ test('sitewide readers exclude self, link to other pages, and show same-page cur
 		const roster = chat.getByRole('region', { name: 'Live readers' });
 		const pageLink = roster.getByRole('link', { name: 'Learn in Public', exact: true });
 		await expect(pageLink).toHaveAttribute('href', '/learn-in-public');
-		await expect(pageLink).toBeFocused();
+		await expect(roster.getByRole('checkbox', { name: 'Show other cursors' })).toBeFocused();
 		await expect(roster.getByText('1 reader', { exact: true })).toBeVisible();
 		await expect(roster.getByText('Bob', { exact: true })).toBeVisible();
 		await expect(roster.getByRole('link', { name: 'What America has meant to me' })).toHaveCount(0);
@@ -615,7 +632,7 @@ test('sitewide readers exclude self, link to other pages, and show same-page cur
 		const backToChat = chat.getByRole('button', { name: '← back to chat' });
 		for (
 			let step = 0;
-			step < 12 && !(await backToChat.evaluate((button) => button === document.activeElement));
+			step < 20 && !(await backToChat.evaluate((button) => button === document.activeElement));
 			step++
 		) {
 			await page.keyboard.press('Tab');
@@ -672,7 +689,7 @@ test('sitewide readers exclude self, link to other pages, and show same-page cur
 test('Escape dismisses the share menu before the chat window', async ({ page, context }) => {
 	await page.setViewportSize({ width: 1100, height: 850 });
 	const readers = mockReaders();
-	await readers.install(context);
+	await readers.install(context, true);
 	await page.goto(`${baseUrl}/america250`);
 	const chat = await openChat(page);
 	await chat.getByRole('button', { name: '0 other readers online' }).click({ timeout: 10_000 });
@@ -696,8 +713,8 @@ test('mobile reading rail labels the other reader', async ({ browser }) => {
 		hasTouch: true
 	});
 	try {
-		await readers.install(first);
-		await readers.install(second);
+		await readers.install(first, true);
+		await readers.install(second, true);
 		await first.addInitScript(() => localStorage.setItem('swyx:chat:nick:v1', 'Alice'));
 		await second.addInitScript(() => localStorage.setItem('swyx:chat:nick:v1', 'Bob'));
 		const a = await first.newPage();
@@ -716,8 +733,8 @@ test('a cleared nickname uses the new socket identity after reconnecting', async
 	const first = await browser.newContext({ viewport: { width: 1100, height: 850 } });
 	const second = await browser.newContext({ viewport: { width: 1100, height: 850 } });
 	try {
-		await readers.install(first);
-		await readers.install(second);
+		await readers.install(first, true);
+		await readers.install(second, true);
 		await second.addInitScript(() => localStorage.setItem('swyx:chat:nick:v1', 'Bea'));
 		const a = await first.newPage();
 		const b = await second.newPage();
@@ -978,4 +995,60 @@ test('disconnected readers never appear as zero and recover after a reconnect', 
 	await readers.close('article:america250', 1013);
 	await expect(chat.getByRole('button', { name: 'Live readers unavailable' })).toBeVisible();
 	await expect(chat.getByRole('button', { name: '0 other readers online' })).toHaveCount(0);
+});
+
+test('quiet desktop and mobile defaults, independent options, persisted sharing and reset', async ({
+	page,
+	context
+}) => {
+	const readers = mockReaders();
+	await readers.install(context);
+	await page.setViewportSize({ width: 1680, height: 950 });
+	await page.goto(baseUrl + '/america250');
+	const settings = page.getByRole('button', { name: 'Live reader settings' });
+	await expect(settings).toContainText('0 readers', { timeout: 10000 });
+	await expect(page.locator('#live-chat, .live-presence')).toHaveCount(0);
+	await page.mouse.move(400, 220);
+	await page.mouse.wheel(0, 500);
+	await settings.click();
+	const other = page.getByLabel('Show other cursors');
+	const share = page.getByLabel('Share my cursor');
+	const rail = page.getByLabel('Show reading positions');
+	for (const option of [other, share, rail]) await expect(option).not.toBeChecked();
+	await expect(page.getByRole('button', { name: 'Hide live readers' })).toBeInViewport();
+	expect(readers.moves()).toBe(0);
+	expect(readers.options().has('view')).toBe(false);
+	expect(readers.options().has('share')).toBe(false);
+	await other.check();
+	await expect.poll(() => readers.options().get('view')).toBe('1');
+	await expect(other).toBeChecked();
+	await expect(share).not.toBeChecked();
+	await expect(page.locator('.reading-rail')).toHaveCount(0);
+	await page.mouse.move(450, 320);
+	await other.uncheck();
+	await rail.check();
+	await expect(page.locator('.reading-rail')).toHaveCount(1);
+	await expect(other).not.toBeChecked();
+	await expect(share).not.toBeChecked();
+	await rail.uncheck();
+	expect(readers.moves()).toBe(0);
+	await share.check();
+	await expect.poll(() => readers.options().get('share')).toBe('1');
+	await expect.poll(() => readers.moves()).toBeGreaterThan(0);
+	expect(readers.options().has('view')).toBe(false);
+	await expect(share).toBeChecked();
+	await expect(page.locator('.live-presence')).toHaveCount(0);
+	await page.reload();
+	await settings.click();
+	await expect(share).toBeChecked();
+	await expect(other).not.toBeChecked();
+	await page.getByRole('button', { name: 'Hide live readers' }).click();
+	await expect.poll(() => readers.count()).toBe(0);
+	await page.getByRole('button', { name: 'Show live readers' }).click();
+	for (const option of [other, share, rail]) await expect(option).not.toBeChecked();
+	await page.getByRole('button', { name: 'Close chat', exact: true }).click();
+	await page.setViewportSize({ width: 390, height: 844 });
+	await page.reload();
+	await expect(settings).toBeVisible();
+	await expect(page.locator('#live-chat, .live-presence')).toHaveCount(0);
 });

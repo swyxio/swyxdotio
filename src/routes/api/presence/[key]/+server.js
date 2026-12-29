@@ -44,6 +44,10 @@ export async function GET({ params, platform, request, getClientAddress }) {
 	);
 	const upstreamUrl = new URL('https://presence.internal/connect');
 	upstreamUrl.searchParams.set('room', roomName);
+	const preferences = new URL(request.url).searchParams;
+	for (const key of ['view', 'share']) {
+		if (preferences.get(key) === '1') upstreamUrl.searchParams.set(key, '1');
+	}
 	// The title comes from the same public registry/manifest as the key, not
 	// from arbitrary browser-supplied URL or page data.
 	const title = Array.from(presenceRoomTitle(manifest, roomName))
