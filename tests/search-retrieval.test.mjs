@@ -160,6 +160,91 @@ test('both searches honor literal phrases, exclusions, dates and public visibili
 	}
 });
 
+test('a comparison keeps version requirements on the right subject, even in a question', async () => {
+	const catalog = makeCatalog([
+		...fixture,
+		{
+			title: 'Software 3.0',
+			slug: 'release',
+			date: '2025-06-20',
+			content: 'English is the new programming language for describing our requirements.'
+		},
+		{
+			title: 'Software 3.1',
+			slug: 'other-version',
+			date: '2026-06-20',
+			content: 'A different release with different behavior and tooling for engineers.'
+		}
+	]);
+	for (const text of [
+		'Software 3.0 versus Learn in Public',
+		'Compare Learn in Public with Software 3.0?'
+	]) {
+		const sources = await retrieveAssistantSources(catalog, parseQuery(text));
+		assert.deepEqual(sources.map((p) => p.url).sort(), ['/learn-in-public', '/release'], text);
+	}
+	const solo = await retrieveAssistantSources(catalog, parseQuery('What changed in Software 3.0?'));
+	assert.deepEqual(
+		solo.map((p) => p.url),
+		['/release']
+	);
+	const filtered = await retrieveAssistantSources(
+		catalog,
+		parseQuery('Compare Software 3.0 and Learn in Public year:2018')
+	);
+	assert.deepEqual(
+		filtered.map((p) => p.url),
+		['/learn-in-public']
+	);
+});
+
+test('a release needs its product, including semantic hits and qualifiers beside named titles', async () => {
+	const catalog = makeCatalog([
+		...fixture,
+		{
+			title: 'Software 3.0',
+			slug: 'software',
+			date: '2025-06-20',
+			content: 'English is the new programming language for describing our requirements.'
+		},
+		{
+			title: 'Python 3.0',
+			slug: 'python',
+			date: '2008-12-03',
+			content: 'Print is now a function and the language uses Unicode strings by default.'
+		}
+	]);
+	const semantic = async () => catalog.passages.map((_, id) => ({ id: String(id), score: 0.99 }));
+	for (const [text, expected] of [
+		['What did Ruby 3.0 add?', []],
+		[
+			'Compare Learn in Public with Clone Open Source Apps, e.g. its React 18.2 section.',
+			['/learn-in-public']
+		],
+		['Summarize 3.0 Software', ['/software']],
+		['How did Software 3.0 affect developers?', ['/software']],
+		[
+			'Compare Clone Open Source Apps and Learn in Public. Use React 18.2 in the examples.',
+			['/clone-open-source-apps', '/learn-in-public']
+		],
+		['What changed in Python 3.0?', ['/python']],
+		['What changed in Ruby 3.0?', []],
+		['What changed in 3.0 Python?', ['/python']],
+		[
+			'Compare Learn in Public with the React 18.2 section of Clone Open Source Apps.',
+			['/learn-in-public']
+		],
+		['Compare Clone Open Source Apps 18.2 and Learn in Public', ['/learn-in-public']]
+	]) {
+		const sources = await retrieveAssistantSources(catalog, parseQuery(text), semantic);
+		assert.deepEqual(
+			sources.map((p) => p.url),
+			expected,
+			text
+		);
+	}
+});
+
 test('comparisons without article names give each subject a turn', async () => {
 	const index = makeCatalog([
 		{

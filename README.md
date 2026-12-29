@@ -489,6 +489,18 @@ After deployment:
   For fixed public queries, the dialog and standard results pages share one complete hybrid
   ranking for up to an hour. Each request receives only its own page. Publishing changes
   the content generation, and a new deployment changes the Worker version.
+- On eligible connections, the dialog fetches public titles and filters when the page is
+  idle. Opening search also starts this request if needed. The title and path index stays
+  in memory for one minute. Body matches and excerpts still come from the Worker.
+  The results page accepts `sort=newest` or `sort=oldest` and sorts the entire matching
+  set before pagination. Undated pages follow dated items in either direction.
+- `site_search_lookup` counts a result opened in the dialog or a first page of search
+  results. Sorting and paging do not add lookups. The 28-day reader report ranks the
+  fixed public terms and exact article or tag groups by lookups. Exact public article
+  titles and slugs become `writing:<slug>`. Tags become `topic:<tag>`. The Worker
+  verifies dynamic labels against the public catalog. Unrecognized searches share
+  `other`. The report measures actions, not unique visitors. Keep automated probes out
+  of reader counts. Review repeated lookups before adding a public case to the benchmark.
 - `npm run search:bench` compares parsing public Markdown, restoring prebuilt passages, and
   filtering out all writing in five fresh Node processes per variant. It checks the answer
   sources match and reports medians. KV is simulated in memory, so timings exclude network I/O.

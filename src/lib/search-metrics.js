@@ -1,4 +1,4 @@
-import { publicSearchName } from './search-cases.js';
+import { publicSearchName, verifiedGroup } from './search-cases.js';
 
 // Public project token for swyx.io. Ingestion only. Never use a personal API key here.
 const project = 'phc_oQd8AccrjAn2VTSbiaCnBhwWQMBX8jPxi57nF4Kv6Zth';
@@ -29,7 +29,7 @@ export function searchEvent(query, metric) {
 	};
 }
 
-/** @param {ReturnType<typeof searchEvent>[]} events */
+/** @param {(ReturnType<typeof searchEvent>|NonNullable<Awaited<ReturnType<typeof normalizeLookup>>>)[]} events */
 export async function captureSearchBatch(events) {
 	const response = await fetch('https://us.i.posthog.com/batch/', {
 		method: 'POST',
@@ -72,4 +72,34 @@ export function normalizeTiming(raw) {
 			mode: typeof mode === 'string' ? mode : undefined
 		}
 	);
+}
+
+// Count committed reader searches independently of timing (which can fire
+// several times during a single edit). Do not join events to reader identities.
+/** @param {unknown} raw @param {()=>Promise<import('./search-cases.js').PublicEntry[]>} getTitles */
+export async function normalizeLookup(raw, getTitles) {
+	if (!raw || typeof raw !== 'object') return;
+	const { name, surface, kind } = /** @type {Record<string, unknown>} */ (raw);
+	if (
+		kind !== 'lookup' ||
+		(surface !== 'dialog' && surface !== 'results') ||
+		typeof name !== 'string'
+	)
+		return;
+	let group = publicSearchName({ q: name });
+	if (/^(?:writing:|topic:)/.test(name)) {
+		group = verifiedGroup(name, await getTitles());
+	}
+	return {
+		event: 'site_search_lookup',
+		uuid: crypto.randomUUID(),
+		properties: {
+			distinct_id: 'swyx.io-search-' + surface,
+			$process_person_profile: false,
+			$geoip_disable: true,
+			site: 'swyx.io',
+			query_group: group,
+			surface
+		}
+	};
 }

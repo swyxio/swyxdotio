@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { SvelteMap } from 'svelte/reactivity';
-	import { measureSearch } from '$lib/search-timing';
+	import { measureSearch, countLookup } from '$lib/search-timing';
 	import { onMount, tick } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { SEARCH_TYPES, COMMON_DESTINATIONS, commonMatches } from '$lib/site-search.js';
@@ -8,14 +8,14 @@
 	import SearchExamples from './SearchExamples.svelte';
 	import SearchInput from './SearchInput.svelte';
 	import { parseQuery, setFilter, type ParsedQuery, type Vocabulary } from '$lib/search-filters';
-	import { loadTitles, matchTitles, type SearchTitle } from '$lib/search-titles';
+	import { localTitles, loadTitles, matchTitles, type SearchTitle } from '$lib/search-titles';
 	export let onClose: () => void;
 	let dialog: HTMLDialogElement;
 	let input: HTMLInputElement;
 	let resultArea: HTMLDivElement;
 	let query = '';
 	let vocabulary: Vocabulary | undefined;
-	let titles: SearchTitle[] = [];
+	let titles: SearchTitle[] = localTitles();
 	let selectedId = '';
 	let selected = 0;
 	let results: SearchResult[] = [];
@@ -85,7 +85,11 @@
 				results = data.results;
 				const first = quick[0];
 				const index = results.findIndex((item) => item.id === first?.id);
-				if (index >= 0) {
+				// Preserve a local destination even when the remote top eight omit it.
+				// Constraints that require the body already suppress quick matches.
+				if (first && index < 0 && data.total > 0) {
+					results = [first, ...results.slice(0, 7)];
+				} else if (index >= 0) {
 					const [match] = results.splice(index, 1);
 					results.unshift({ ...match, url: first.url });
 				}
@@ -236,7 +240,11 @@
 					aria-selected={selected === i}
 					tabindex="-1"
 					href={result.url}
-					on:click={() => dialog.close()}
+					on:click={() => {
+						if (searchable && !fallback)
+							countLookup({ q: parsed.q, ...parsed.filters }, titles, 'dialog');
+						dialog.close();
+					}}
 				>
 					<span class="result-title">{result.title}</span><span class="result-meta"
 						>{result.type}{result.year ? ` · ${result.year}` : ''}</span

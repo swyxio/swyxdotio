@@ -6,6 +6,7 @@ import { caseName, publicSearchName, searchCases } from '../search-cases.js';
 /** @param {Params} params @param {string|undefined} generation @param {string|undefined} version */
 export function resultKey(params, generation, version) {
 	if (
+		(params.sort && params.sort !== 'relevance') ||
 		!generation ||
 		!version ||
 		(params.limit !== 20 && !(params.limit === 8 && params.page === 1)) ||

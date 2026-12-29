@@ -21,6 +21,6 @@ export async function GET({ fetch, platform, locals }) {
 			source,
 			tags
 		})),
-		{ headers: { 'Cache-Control': 'public, max-age=0, s-maxage=86400' } }
+		{ headers: { 'Cache-Control': 'public, max-age=60, s-maxage=86400' } }
 	);
 }

@@ -1,7 +1,7 @@
 import { tokenizer } from '@orama/orama/components';
 import { mismatches, type ParsedQuery } from '../search-filters.ts';
 import { createIdeasSearchSnippet } from '../ideas-search-snippet.js';
-import { SEARCH_STOP_WORDS } from '../search-terms.js';
+import { identifiers, searchWords, specificTerm, SEARCH_STOP_WORDS } from '../search-terms.js';
 import { normalizeSearch, type SearchResult } from '../site-search.js';
 import type { createSearchIndex } from './site-search.js';
 import { constraints, lexicalHits } from './search-matching.ts';
@@ -97,9 +97,13 @@ function titleTerms(record: SearchResult) {
 function comparisonParts(text: string) {
 	const comparison =
 		text.match(
-			/^(?:compare|contrast|(?:what(?:'s| is) the )?difference between)\s+(.+?)\s+(?:and|with|versus|vs\.?)\s+([^?!.]+)/i
-		) ?? text.match(/^(.+?)\s+(?:versus|vs\.?)\s+([^?!.]+)/i);
-	return comparison ? comparison.slice(1, 3) : [text];
+			/^(?:compare|contrast|(?:what(?:'s| is) the )?difference between)\s+(.+?)\s+(?:and|with|versus|vs\.?)\s+([^?!\n]+)/i
+		) ?? text.match(/^(.+?)\s+(?:versus|vs\.?)\s+([^?!\n]+)/i);
+	// Keep decimal points and dotted names. A later sentence is an instruction,
+	// not another release constraint on the final article.
+	return comparison
+		? [comparison[1], comparison[2].split(/(?<!\b\p{L}\.\p{L})\.(?=\s|$)/u, 1)[0]]
+		: [text];
 }
 
 // Prefer the longest non-overlapping titles, in reading order. When only one
@@ -115,13 +119,73 @@ function subjects(catalog: Catalog, text: string) {
 	}
 	mentions.sort((a, b) => a.start - b.start || b.end - a.end);
 	const first = mentions[0];
-	if (!first) return comparisonParts(text).map((text) => ({ text, record: undefined }));
+	const parts = comparisonParts(text);
+	if (!first) return parts.map((text) => ({ text, record: undefined }));
 	const second = mentions.find((m) => m.start >= first.end);
-	if (second) return [first, second].map(({ record }) => ({ text: record.title, record }));
-	return comparisonParts(text).map((part) => ({
+	if (second) {
+		// A qualifier can sit outside the title, e.g. "the React 18.2 section of Clone Open Source Apps".
+		return [first, second].map(({ record }, i) => {
+			const part = parts[i];
+			const qualified =
+				parts.length === 2 &&
+				identifiers(normalizeSearch(part)).length > 0 &&
+				phraseStart(terms(part), titleTerms(record)) >= 0;
+			return { text: qualified ? part : record.title, record };
+		});
+	}
+	return parts.map((part) => ({
 		text: part,
 		record: phraseStart(terms(part), titleTerms(first.record)) >= 0 ? first.record : undefined
 	}));
+}
+
+// Keep a release tied to its product without requiring every word in a question.
+// "Python 3.0" and "6.3 Astra" both need more than a coincidental version hit.
+const versionContext = new Set([
+	...SEARCH_STOP_WORDS,
+	'version',
+	'release',
+	'compare',
+	'contrast',
+	'between',
+	'changed',
+	'changes',
+	'new',
+	'explain',
+	'summarize',
+	'about',
+	'support',
+	'versus',
+	'vs'
+]);
+function subjectRequirements(catalog: Catalog, text: string) {
+	const words = searchWords(normalizeSearch(text));
+	const required = words.filter(specificTerm);
+	for (const [i, word] of words.entries()) {
+		if (!/^\d+\./.test(word)) continue;
+		const before = words[i - 1];
+		const choices = [
+			before === 'version' || before === 'release' ? words[i - 2] : before,
+			words[i + 1]
+		].filter((term) => term && !versionContext.has(term) && !/^\d/.test(term));
+		// Resolve ambiguous neighbors ("Summarize 3.0 Software") using published
+		// titles. Otherwise retain the conventional product-first reading,
+		// even if that product is missing from the catalog ("Ruby 3.0 add").
+		const product =
+			choices.length < 2
+				? choices[0]
+				: (choices.find((term) =>
+						catalog.records.some((record) => {
+							if (record.type !== 'article') return false;
+							const title = searchWords(normalizeSearch(record.title));
+							return title.some(
+								(t, j) => t === word && (title[j - 1] === term || title[j + 1] === term)
+							);
+						})
+					) ?? choices[0]);
+		if (product && !required.includes(product)) required.push(product);
+	}
+	return required;
 }
 
 const referenceHeading =
@@ -155,15 +219,21 @@ export function prepareAssistantSources(
 	// Impossible year, topic or content filters need no Markdown or BM25 work.
 	if (!hasEligibleWriting(catalog, query)) return { initial: [] };
 	const allowed = constraints(catalog, query);
-	const eligible = (p: Passage) =>
-		p.record.type === 'article' &&
-		!p.metadata &&
-		p.text.length >= 40 &&
-		allowed.document(p.record) &&
-		allowed.passage(p) &&
-		!mismatches(p.record, query.filters).length;
+	// Compare each release independently. A source about the second release
+	// need not mention the first one or repeat the wording of the question.
+	const eligibleFor = (text: string) => {
+		const required = subjectRequirements(catalog, text);
+		return (p: Passage) =>
+			p.record.type === 'article' &&
+			!p.metadata &&
+			p.text.length >= 40 &&
+			allowed.document(p.record) &&
+			allowed.passage(p, required) &&
+			!mismatches(p.record, query.filters).length;
+	};
 	const groups = subjects(catalog, query.text);
 	const lists = groups.map(({ text, record }) => {
+		const eligible = eligibleFor(text);
 		// Only constrain a comparison side to its named article. A standalone
 		// question can have a better section match than a generic title.
 		const required = groups.length > 1 ? record : undefined;
@@ -204,6 +274,7 @@ export function prepareAssistantSources(
 	)
 		return { initial: select(passages) };
 
+	const eligible = eligibleFor(groups[0].text);
 	const first = passages[0];
 	const pinned = strongMatch(first, query.text);
 	return {

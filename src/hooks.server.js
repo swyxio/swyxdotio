@@ -69,6 +69,7 @@ export async function handle({ event, resolve }) {
 	const privateTools = cacheUrl.pathname === '/tools' || cacheUrl.pathname.startsWith('/tools/');
 	const cacheable = !dev && !privateTools && event.request.method === 'GET' && !!cache;
 	const preservePublicCache =
+		cacheUrl.pathname === '/api/search/titles' ||
 		isVersionedOgRequest(cacheUrl) ||
 		isPublicReadCountRequest(cacheUrl) ||
 		isPublicCrawlerDiscoveryRequest(cacheUrl);

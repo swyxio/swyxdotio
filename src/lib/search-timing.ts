@@ -1,4 +1,4 @@
-import { publicSearchName } from './search-cases.js';
+import { publicSearchName, readerGroup } from './search-cases.js';
 import type { Filters } from './search-filters';
 
 // The results component mounts after client navigation has already loaded its data.
@@ -29,21 +29,36 @@ export function measureSearch(
 		) {
 			if (sent || (status === 'early' && first === undefined)) return;
 			sent = true;
-			if (
-				(navigator as Navigator & { globalPrivacyControl?: boolean }).globalPrivacyControl ||
-				/^(1|yes)$/i.test(navigator.doNotTrack ?? '')
-			)
-				return;
 			const duration = performance.now() - start;
 			// Keep analytics off the render and navigation paths, including Enter on a title match.
-			void fetch('/api/search/timing', {
-				method: 'POST',
-				credentials: 'omit',
-				referrerPolicy: 'no-referrer',
-				keepalive: true,
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ name, surface, status, duration, first, count, cache, mode })
-			}).catch(() => {});
+			send({ name, surface, status, duration, first, count, cache, mode });
 		}
 	};
+}
+
+function send(payload: object) {
+	if (
+		(navigator as Navigator & { globalPrivacyControl?: boolean }).globalPrivacyControl ||
+		/^(1|yes)$/i.test(navigator.doNotTrack ?? '')
+	)
+		return;
+	void fetch('/api/search/timing', {
+		method: 'POST',
+		credentials: 'omit',
+		referrerPolicy: 'no-referrer',
+		keepalive: true,
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify(payload)
+	}).catch(() => {});
+}
+
+// One explicit lookup, never a keystroke or a probe. “All results” is
+// counted by its destination, so the same action cannot count on both surfaces.
+export function countLookup(
+	query: Filters & { q: string },
+	items: Parameters<typeof readerGroup>[1],
+	surface: 'dialog' | 'results'
+) {
+	if (!query.q.trim()) return;
+	send({ kind: 'lookup', surface, name: readerGroup(query, items) });
 }
