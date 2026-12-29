@@ -97,6 +97,10 @@ try {
 					}
 				}
 			}
+			const didOpen = row.open_ms !== undefined;
+			// Before input is visible, start is still the keyboard shortcut. On timeout
+			// report the observed wait as a lower bound even though no edit was possible.
+			if (!didOpen && row.error === 'TimeoutError') row.open_ms = row.done;
 			rows.push(row);
 			const event = searchEvent(query, {
 				surface: 'probe',
@@ -112,7 +116,7 @@ try {
 			event.properties.sample_kind = 'chromium';
 			event.timestamp = new Date().toISOString();
 			batch.push(event);
-			if (row.open_ms === undefined) break;
+			if (!didOpen) break;
 			await input.press('Escape');
 			await page.locator('dialog.search-dialog').waitFor({ state: 'detached' });
 		}
