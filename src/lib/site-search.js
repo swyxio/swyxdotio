@@ -34,7 +34,8 @@ export const normalizeSearch = (text) =>
 export function exactDestination(record, needle) {
 	return (
 		!!needle &&
-		(normalizeSearch(record.title) === needle || record.url === '/' + needle.replaceAll(' ', '-'))
+		(normalizeSearch(record.title) === needle ||
+			record.url === '/' + needle.replace(/^\//, '').replaceAll(' ', '-'))
 	);
 }
 

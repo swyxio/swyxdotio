@@ -80,3 +80,9 @@ test('new publication #660 leads a Writing search for either its slug or title',
 		assert.equal(matchTitles(titles, parseQuery(q + ' type:article '))[0].url, '/games');
 	}
 });
+
+test('pasted paths and punctuation-delimited title words are usable during lookup', () => {
+	assert.equal(urls('/shorter')[0], '/shorter');
+	const event = { ...talk, title: 'Creating Create-React-App' };
+	assert.equal(matchTitles([event], parseQuery('react app type:talk'))[0].url, event.url);
+});

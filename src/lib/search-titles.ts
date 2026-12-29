@@ -32,8 +32,15 @@ export function matchTitles(titles: SearchTitle[], query: ParsedQuery): SearchRe
 		const title = normalizeSearch(result.title);
 		const exact = exactDestination(result, q);
 		// Avoid partial words like “maintain” outranking AI articles.
-		if (!exact && !terms.every((term) => title.startsWith(term) || title.includes(' ' + term)))
-			continue;
+		if (!exact) {
+			const words = title.split(/[^\p{L}\p{N}]+/u);
+			if (
+				!terms.every(
+					(term) => words.some((word) => word.startsWith(term)) || title.startsWith(term)
+				)
+			)
+				continue;
+		}
 		if (mismatches(result, query.filters).length) continue;
 		if (query.excludedFilters.some(({ key, value }) => matchesFilter(result, key, value))) continue;
 		const rank = exact ? 0 : title.startsWith(q) ? 1 : title.includes(q) ? 2 : 3;
