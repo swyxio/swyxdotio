@@ -1,6 +1,8 @@
 import { validOwnerToken, issueOwnerToken } from './owner.js';
 import {
 	CHAT_NICK_LIMIT,
+	hasPromptBlank,
+	mutedNickKey,
 	OWNER_NICK,
 	normalizeGuestNick,
 	isReservedChatNick
@@ -48,7 +50,7 @@ export function parseChatMessage(raw) {
 		const text = identify ? null : frame.text.trim();
 		if (!identify && (!text || text.length > CHAT_MESSAGE_LIMIT || TEXT_CONTROL.test(text)))
 			return invalid;
-		if (text && text.includes('___'))
+		if (text && hasPromptBlank(text))
 			return { error: 'Fill in the blanks before sending.', requestId };
 		const reply = {};
 		if (!identify && frame.replyTo !== undefined) {
@@ -240,7 +242,7 @@ export class ChatRoom {
 					if (alarm === null || alarm > due) await this.ctx.storage.setAlarm(due);
 					this.ctx.storage.sql.exec(
 						'INSERT OR REPLACE INTO chat_mutes (nick, until_ms) VALUES (?, ?)',
-						target.nick.normalize('NFKC').toLowerCase(),
+						mutedNickKey(target.nick),
 						due
 					);
 				}
@@ -272,7 +274,7 @@ export class ChatRoom {
 				this.ctx.storage.sql
 					.exec(
 						'SELECT 1 FROM chat_mutes WHERE nick = ? AND until_ms > ?',
-						input.nick.normalize('NFKC').toLowerCase(),
+						mutedNickKey(input.nick),
 						createdAt
 					)
 					.toArray().length

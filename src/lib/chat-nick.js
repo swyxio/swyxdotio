@@ -1,3 +1,23 @@
+// Validate the built-in prompts without treating separators in ordinary messages as blanks.
+/** @param {string} text */
+export function hasPromptBlank(text) {
+	return (
+		text.includes('___') &&
+		/^(?:hey everyone, i'm from |a\/s\/l\? mine is |this is whack\. )/iu.test(text.trim())
+	);
+}
+
+/** @param {string} nick */
+export function mutedNickKey(nick) {
+	// Fold compatibility forms and case variants such as sharp s and final sigma.
+	return nick
+		.normalize('NFKC')
+		.replace(/\p{Default_Ignorable_Code_Point}/gu, '')
+		.toUpperCase()
+		.toLowerCase()
+		.normalize('NFKC');
+}
+
 export const CHAT_NICK_LIMIT = 24;
 export const OWNER_NICK = 'swyx';
 // eslint-disable-next-line no-control-regex
