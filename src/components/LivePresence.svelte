@@ -33,6 +33,8 @@
 	/** @type {string} */
 	export let nick = '';
 	export let ownerToken = '';
+	// Preserve the signed host's original deadline through in-tab navigation.
+	export let hostingUntil = 0;
 	/** @type {number} */
 	export let admissionRate = 1;
 	const dispatch = createEventDispatcher();
@@ -47,6 +49,34 @@
 	let socket = null;
 	/** @type {string | null} */
 	let selfId = null;
+	let previewKey = '';
+	let hostId = '';
+	let officeTimer = 0;
+	let lastWave = 0;
+	function clearOffice() {
+		window.clearTimeout(officeTimer);
+		hostId = '';
+	}
+	/** @param {string} id */
+	export function greet(id) {
+		if (Date.now() - lastWave < 10_000) return false;
+		if (!send(JSON.stringify([1, 'h', id]))) return false;
+		lastWave = Date.now();
+		return true;
+	}
+	/** @param {boolean} open */
+	export function setOffice(open) {
+		if (!open) hostingUntil = 0;
+		if (ownerToken) send(JSON.stringify([1, 'a', open]));
+	}
+
+	/** @param {string} id @param {number} y */
+	function meet(id, y) {
+		const heading = Array.from(document.querySelectorAll('article h1, article h2, article h3'))
+			.filter((el) => el.getBoundingClientRect().top <= y)
+			.pop();
+		dispatch('meet', { id, spot: heading?.textContent?.trim().slice(0, 70) || 'this page' });
+	}
 	/** @type {Intl.DisplayNames | null} */
 	let regionNames = null;
 	/** @type {{ x: number, y: number, mode: 'd' | 'r' | 't', anchor: import('$lib/presence-client').PresenceAnchor | null, sentAt: number } | null} */
@@ -128,6 +158,10 @@
 		hidden,
 		preferences,
 		wave,
+		previewKey,
+		officeOpen: !!hostId,
+		hosting: !!hostId && hostId === selfId,
+		verified: !!selfId && siteReaders.get(selfId)?.nick === OWNER_NICK,
 		ownerOnline: [...siteReaders.values()].some((reader) => reader.nick === OWNER_NICK),
 		admitted,
 		connected: connected && siteSnapshotComplete,
@@ -327,7 +361,22 @@
 		}
 		const frame = parsePresenceFrame(raw);
 		if (!frame) return;
-		if (frame.type === 'chatNotice') {
+		if (frame.type === 'social') previewKey = frame.key;
+		else if (frame.type === 'office') {
+			if (frame.id === selfId) hostingUntil = frame.until;
+			const remaining = frame.until - Date.now();
+			if (remaining <= 0) {
+				if (frame.id === hostId) clearOffice();
+				return;
+			}
+			if (frame.id === selfId || siteReaders.get(frame.id)?.nick === OWNER_NICK) {
+				clearOffice();
+				hostId = frame.id;
+				officeTimer = window.setTimeout(clearOffice, Math.min(30 * 60_000, remaining));
+			}
+		} else if (frame.type === 'hello' || frame.type === 'preview' || frame.type === 'retract')
+			dispatch('invite', frame);
+		else if (frame.type === 'chatNotice') {
 			dispatch('chatNotice', frame.id);
 		} else if (frame.type === 'sitePage') {
 			sitePages = new SvelteMap(sitePages);
@@ -335,9 +384,18 @@
 			else sitePages.delete(frame.key);
 		} else if (frame.type === 'siteReader') {
 			siteReaders = new SvelteMap(siteReaders).set(frame.id, { key: frame.key, nick: frame.nick });
+			// Resume only after this new socket has been verified by the Worker.
+			if (
+				frame.id === selfId &&
+				frame.nick === OWNER_NICK &&
+				hostingUntil > Date.now() &&
+				ownerToken
+			)
+				send(JSON.stringify([1, 'a', true, hostingUntil]));
 		} else if (frame.type === 'siteReaderLeave') {
 			siteReaders = new SvelteMap(siteReaders);
 			siteReaders.delete(frame.id);
+			if (frame.id === hostId) clearOffice();
 		} else if (frame.type === 'siteSnapshotComplete') {
 			siteSnapshotComplete = true;
 			// Snapshots precede this marker. A missing target has left the page.
@@ -404,6 +462,8 @@
 		siteReaders = new SvelteMap();
 		siteSnapshotComplete = false;
 		selfId = null;
+		previewKey = '';
+		clearOffice();
 	}
 
 	function connect() {
@@ -422,6 +482,7 @@
 		);
 		if (preferences.cursors || preferences.positions) url.searchParams.set('view', '1');
 		if (preferences.sharing) url.searchParams.set('share', '1');
+		url.searchParams.set('social', '1');
 		const nextSocket = new WebSocket(url.href);
 		socket = nextSocket;
 		nextSocket.addEventListener('message', handleMessage);
@@ -445,6 +506,8 @@
 			siteReaders = new SvelteMap();
 			siteSnapshotComplete = false;
 			selfId = null;
+			previewKey = '';
+			clearOffice();
 			if (event.code === 1013 || event.code === 1008) {
 				stopped = true;
 				return;
@@ -669,7 +732,7 @@
 </script>
 
 {#if admitted && viewing && !hidden}
-	<div class:reduced={reducedMotion} class="live-presence" aria-live="polite">
+	<div class:reduced={reducedMotion} class="live-presence">
 		{#if preferences.positions}<div class="reading-rail" aria-hidden="true"></div>{/if}
 		{#each peerList as peer (peer.id)}
 			{@const position = peerPosition(peer, viewportTick)}
@@ -682,22 +745,27 @@
 			{@const color = owner ? '#ffd166' : peer.color}
 			{@const label = peerLabel(peer.country, owner ? 'swyx, site owner' : name)}
 			{#if peer.mode === 'r' || !preferences.cursors}
-				<span
+				<button
+					type="button"
+					on:click={() => meet(peer.id, position.y)}
 					class:owner
 					class="rail-marker"
 					style={`--presence-y:${Math.min(0.94, Math.max(0.06, readingDepth))};--presence-color:${color}`}
 					title={label}
-					aria-label={label}>{flag}<span class="rail-name" aria-hidden="true">{name}</span></span
+					aria-label={'Wave or say hi to ' + label}
+					>{flag}<span class="rail-name" aria-hidden="true">{name}</span></button
 				>
 			{:else if position.y < 0 || position.y > innerHeight - 21}
-				<span
+				<button
+					type="button"
+					on:click={() => meet(peer.id, position.y)}
 					class:bottom={position.y > innerHeight - 21}
 					class:owner
 					class="offscreen-marker"
 					style={`--presence-x:${Math.min(innerWidth - 36, Math.max(14, position.x))}px;--presence-color:${color}`}
 					title={label}
 					aria-label={`${label}, ${position.y < 0 ? 'above' : 'below'} the viewport`}
-					>{flag} {name}</span
+					>{flag} {name}</button
 				>
 			{:else}
 				<span
@@ -711,10 +779,13 @@
 					<svg viewBox="0 0 24 28" aria-hidden="true"
 						><path d="M2 2v21l5.3-5.2 3.7 8.1 4-1.9-3.7-7.8h7.4L2 2Z" /></svg
 					>
-					<span
+					<button
+						type="button"
+						on:click={() => meet(peer.id, position.y)}
 						class:above={position.y > innerHeight - 55}
 						class:flip={position.x > innerWidth - 220}
-						class="country-tag">{flag} {name}</span
+						aria-label={'Wave or say hi to ' + label}
+						class="country-tag">{flag} {name}</button
 					>
 				</span>
 			{/if}
@@ -745,10 +816,23 @@
 {/if}
 
 <style>
+	button {
+		font: inherit;
+		pointer-events: auto;
+		cursor: pointer;
+		margin: 0;
+		padding: 0;
+		color: inherit;
+	}
+	button:focus-visible {
+		outline: 2px solid var(--page-link);
+		outline-offset: 2px;
+	}
 	.live-presence {
 		position: fixed;
 		inset: 0;
-		z-index: 70;
+		/* Interactive names must stay below the chat launcher and panel. */
+		z-index: 55;
 		pointer-events: none;
 		font: 600 12px/1.2 var(--font-body);
 		color: var(--page-text);

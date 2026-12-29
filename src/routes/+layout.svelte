@@ -33,6 +33,8 @@
 	let chatCollapsed = true;
 	let nick = '';
 	let ownerToken = '';
+	let hostingUntil = 0;
+	$: if (!ownerToken || presence.hidden) hostingUntil = 0;
 	/** @type {LiveChat | undefined} */
 	let liveChat;
 	/** @type {LivePresence | undefined} */
@@ -103,6 +105,8 @@
 			bind:ownerToken
 			allowSidebar={!immersiveTool}
 			presence={chatPresence}
+			onGreet={(id) => livePresence?.greet(id) ?? false}
+			onOffice={(open) => livePresence?.setOffice(open)}
 			onPresencePreferences={(next) => livePresence?.setPreferences(next)}
 			onPresenceVisibility={(hidden) => livePresence?.setHidden(hidden)}
 			onPresenceReaction={(reaction) => livePresence?.react(reaction)}
@@ -132,11 +136,14 @@
 				{#key presencePageKey}
 					<LivePresence
 						bind:this={livePresence}
+						bind:hostingUntil
 						pageKey={presencePageKey}
 						{nick}
 						{ownerToken}
 						admissionRate={presenceAdmissionRate}
 						on:change={(event) => (presence = event.detail)}
+						on:meet={(event) => liveChat?.meet(event.detail.id, event.detail.spot)}
+						on:invite={(event) => liveChat?.invite(event.detail)}
 						on:chatNotice={(event) => liveChat?.noteMessage(event.detail)}
 					/>
 				{/key}

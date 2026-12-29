@@ -462,3 +462,59 @@ test('reply references survive wakeup, while only verified owners can delete or 
 	assert.equal(h.db.prepare('SELECT COUNT(*) AS count FROM chat_mutes').get().count, 0);
 	assert.equal((await send(guest)).type, 'ack');
 });
+
+test('only accepted messages get an excerpt and the temporary preview key stays out of history', async () => {
+	const h = roomHarness(),
+		sender = socket(),
+		requests = [],
+		tasks = [];
+	h.peers.push(sender);
+	h.ctx.waitUntil = (task) => tasks.push(task);
+	h.env.PRESENCE_ROOMS = {
+		idFromName: (name) => name,
+		get: () => ({
+			fetch: async (request) => {
+				requests.push(await request.json());
+				return new Response(null, { status: 204 });
+			}
+		})
+	};
+	const room = new ChatRoom(h.ctx, h.env),
+		previewKey = crypto.randomUUID();
+	const send = (text) =>
+		room.webSocketMessage(
+			sender,
+			JSON.stringify({ ...JSON.parse(frame('draft', 'Bob', text)), previewKey })
+		);
+	await send('My luckiest break was ___');
+	assert.equal(requests.length, 0);
+	await send('A\n' + '🙂'.repeat(110));
+	await Promise.all(tasks);
+	assert.equal(requests.length, 1);
+	assert.deepEqual(requests[0], {
+		id: sender.frames.at(-1).id,
+		nick: 'Bob',
+		text: 'A ' + '🙂'.repeat(98),
+		key: previewKey
+	});
+	assert.ok(!JSON.stringify(sender.frames).includes(previewKey));
+	assert.ok(
+		!JSON.stringify(h.db.prepare('SELECT * FROM chat_messages').all()).includes(previewKey)
+	);
+});
+
+test('the server rejects every unfinished starter but accepts completed drafts', async () => {
+	const { starters } = await import('../src/lib/chat-starters.js');
+	for (const [title, section] of [
+		['', ''],
+		['How to Create Luck', ''],
+		['High Value Games', ''],
+		['A new essay', 'A section']
+	]) {
+		for (const { text } of starters(title, section)) {
+			assert.ok(parseChatMessage(frame('draft', 'Bob', text)).error, text);
+			const filled = text.replaceAll('___', 'something');
+			assert.equal(parseChatMessage(frame('done', 'Bob', filled)).text, filled);
+		}
+	}
+});

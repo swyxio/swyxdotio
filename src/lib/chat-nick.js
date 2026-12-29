@@ -3,7 +3,9 @@
 export function hasPromptBlank(text) {
 	return (
 		text.includes('___') &&
-		/^(?:hey everyone, i'm from |a\/s\/l\? mine is |this is whack\. )/iu.test(text.trim())
+		/^(?:hey everyone, i'm from |a\/s\/l\? mine is |this is whack\. |I'm reading |I recommend |Right now I'm playing |On the game tier list, |My luckiest break was |I grow my luck surface area by |On “.{1,72}”, I(?:’d add|’m curious about) )/iu.test(
+			text.trim()
+		)
 	);
 }
 

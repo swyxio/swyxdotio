@@ -140,3 +140,25 @@ test('reconnect backoff is jittered and capped around thirty seconds', () => {
 	assert.equal(reconnectDelay(20, 0), 22_500);
 	assert.equal(reconnectDelay(20, 1), 37_500);
 });
+
+test('invitations reject unbounded excerpts and invalid identities', () => {
+	const id = '9876abcd',
+		key = '12345678-1234-1234-1234-123456789abc';
+	assert.deepEqual(parsePresenceFrame([1, 'h', id]), { type: 'hello', id });
+	assert.deepEqual(parsePresenceFrame([1, 'a', id, 0]), { type: 'office', id, until: 0 });
+	assert.deepEqual(parsePresenceFrame([1, 'v', key, 'Jane', 'hey']), {
+		type: 'preview',
+		id: key,
+		nick: 'Jane',
+		text: 'hey'
+	});
+	for (const frame of [
+		[1, 'v', key, 's.w.y.x', 'hey'],
+		[1, 'v', key, 'Jane', 'x'.repeat(201)],
+		[1, 'h', 'fake'],
+		[1, 'a', id, true],
+		[1, 'i', id],
+		[1, 'x', key, true]
+	])
+		assert.equal(parsePresenceFrame(frame), null);
+});

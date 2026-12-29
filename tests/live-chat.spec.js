@@ -26,6 +26,7 @@ async function mockChat(context) {
 				return;
 			}
 			const message = {
+				...(frame.replyTo && { replyTo: frame.replyTo }),
 				id: String(messages.length + 1),
 				nick: frame.nick,
 				text: frame.text,
@@ -36,7 +37,20 @@ async function mockChat(context) {
 			socket.send(JSON.stringify({ type: 'ack', requestId: frame.requestId, id: message.id }));
 		});
 	});
-	return { rejectNext: () => (rejectNext = true) };
+	return {
+		rejectNext: () => (rejectNext = true),
+		/** @param {string} parent */
+		reply(parent) {
+			const message = {
+				id: crypto.randomUUID(),
+				replyTo: parent,
+				nick: 'Another reader',
+				text: 'Message body',
+				createdAt: Date.now()
+			};
+			for (const socket of sockets) socket.send(JSON.stringify({ type: 'message', message }));
+		}
+	};
 }
 
 test('quick prompts fill a blank, hide while composing, and never send automatically', async ({
@@ -65,13 +79,15 @@ test('quick prompts fill a blank, hide while composing, and never send automatic
 	await composer.fill('My existing draft');
 	await expect(prompts).toHaveCount(0);
 	await composer.fill('');
-	await chat.getByRole('button', { name: 'Use prompt: a/s/l? mine is ___ / ___ / ___' }).focus();
+	const add = chat.getByRole('button', { name: /Use prompt: On .+I’d add ___/ });
+	await add.focus();
 	await page.keyboard.press('Enter');
-	await expect(composer).toHaveValue('a/s/l? mine is ___ / ___ / ___');
+	await expect(composer).toHaveValue(/^On “.+”, I’d add ___$/);
+	await expect(chat.locator('button[type="submit"]')).toBeDisabled();
 	await expect(log.getByText('My existing draft')).toHaveCount(0);
 	await composer.fill('');
-	await chat.getByRole('button', { name: 'Use prompt: this is whack. ___' }).click();
-	await expect(composer).toHaveValue('this is whack. ___');
+	await chat.getByRole('button', { name: /Use prompt: On .+I’m curious about ___/ }).click();
+	await expect(composer).toHaveValue(/^On “.+”, I’m curious about ___$/);
 	await expect(prompts).toHaveCount(0);
 });
 
@@ -592,4 +608,110 @@ test('owner credentials stay out of saved nicknames and only verified messages a
 	await expect
 		.poll(() => page.evaluate(() => localStorage.getItem('swyx:chat:nick:v1')))
 		.toBeNull();
+});
+
+test('the reply offer follows a successful send and alerts only for direct replies after opt-in', async ({
+	page,
+	context
+}) => {
+	const chat = await mockChat(context);
+	await page.addInitScript(() => {
+		Object.defineProperty(window, 'Notification', {
+			value: class {
+				static permission = 'default';
+				static async requestPermission() {
+					sessionStorage.setItem('requests', '1');
+					return (this.permission = 'granted');
+				}
+				/** @param {string} title @param {object} data */
+				constructor(title, data) {
+					sessionStorage.setItem('received', JSON.stringify([title, data]));
+				}
+				close() {}
+			}
+		});
+	});
+	await page.goto(baseUrl + '/luck');
+	await page.locator('.chat-launcher button').last().click();
+	const composer = page.locator('.chat-form textarea');
+	await page.getByRole('button', { name: /Use prompt: My luckiest break was/ }).click();
+	await expect(composer).toHaveValue('My luckiest break was ___');
+	await expect(page.locator('.chat-form button[type=submit]')).toBeDisabled();
+	await composer.fill('A public message');
+	const offer = page.locator('.alert-offer');
+	await expect(offer).toHaveCount(0);
+	chat.rejectNext();
+	await composer.press('Enter');
+	await expect(page.getByText('Please wait.', { exact: true })).toBeVisible();
+	await expect(offer).toHaveCount(0);
+	await composer.press('Enter');
+	await expect(offer).toBeVisible();
+	expect(await page.evaluate(() => sessionStorage.getItem('requests'))).toBeNull();
+	await offer.getByRole('button', { name: 'Notify me' }).click();
+	await expect.poll(() => page.evaluate(() => sessionStorage.getItem('requests'))).toBe('1');
+	await page.locator('.chat-launcher button').last().click();
+	chat.reply('different');
+	await expect(page.locator('.unread-badge')).toHaveText('1');
+	expect(await page.evaluate(() => sessionStorage.getItem('received'))).toBeNull();
+	chat.reply('1');
+	await expect
+		.poll(() => page.evaluate(() => sessionStorage.getItem('received')))
+		.toContain('replied');
+	expect(await page.evaluate(() => sessionStorage.getItem('received'))).not.toContain(
+		'Message body'
+	);
+});
+
+test('declining the offer keeps permission untouched across reloads', async ({ page, context }) => {
+	await mockChat(context);
+	await page.addInitScript(() => {
+		Object.defineProperty(window, 'Notification', {
+			value: class {
+				static permission = 'default';
+				static requestPermission() {
+					sessionStorage.setItem('requested', 'yes');
+					return Promise.resolve((this.permission = 'denied'));
+				}
+			}
+		});
+	});
+	await page.goto(baseUrl + '/luck');
+	await page.locator('.chat-launcher button').last().click();
+	const composer = page.locator('.chat-form textarea');
+	const post = async () => {
+		await composer.fill('A thought');
+		await composer.press('Enter');
+		await expect(composer).toHaveValue('');
+	};
+	await post();
+	await page.locator('.alert-offer button').last().click();
+	await page.reload();
+	await post();
+	await expect(page.locator('.alert-offer')).toHaveCount(0);
+	expect(await page.evaluate(() => sessionStorage.getItem('requested'))).toBeNull();
+	await page.locator('.chat-notice summary').click();
+	const options = page.locator('.chat-notice-menu');
+	await expect(options).toBeInViewport();
+	expect(await options.evaluate((node) => node.clientHeight)).toBeGreaterThan(110);
+	await page.locator('.chat-notice-menu input[type=checkbox]').first().click();
+	await expect.poll(() => page.evaluate(() => sessionStorage.getItem('requested'))).toBe('yes');
+	await expect(page.getByText(/Direct reply alerts while/)).toHaveCount(0);
+	await expect(composer).toBeEnabled();
+});
+
+test('the active heading replaces the previous prompt as the reader scrolls', async ({
+	context,
+	page
+}) => {
+	await mockChat(context);
+	await page.goto(baseUrl + '/america250');
+	await page.locator('.chat-launcher button').last().click();
+	const next = page.locator('.floating-toc a').nth(1);
+	const name = (await next.textContent())?.trim();
+	if (!name) throw Error('Article has no second heading');
+	await next.click();
+	await expect(next).toHaveAttribute('aria-current', 'location');
+	await expect
+		.poll(() => page.locator('.quick-messages button').last().getAttribute('title'))
+		.toContain(name);
 });
