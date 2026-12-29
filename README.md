@@ -163,10 +163,14 @@ ledger; the historical estimates are a separate static presentation layer.
 
 ## Live reader presence and sharing
 
-Presence is intentionally playful and approximate. On desktop, admitted readers see ephemeral
-nickname-labelled cursors. On mobile, the persistent representation is a flag bead on a reading
-progress rail; a tap or drag adds a temporary passive touch cursor without interfering with native
-scrolling. The sitewide roster counts connected reader tabs by validated public page, with a link
+Chat starts closed at every screen width. Click **Chat** to open it. Click the reader count
+in the same bottom-right pill for **Live readers**, or use **Reader settings** inside chat.
+**Show other cursors**, **Share my cursor** and **Show reading positions** are independent
+and off by default. Viewing does not enable sharing. Sharing includes taps, pointer movement,
+scroll depth and article anchors. Settings and explicit chat open/close choices persist locally.
+**Hide live readers** disconnects the roster and resets all three switches without disabling chat.
+
+The sitewide roster counts connected reader tabs by validated public page, with a link
 to each occupied page and the unverified nicknames there; the count excludes the current tab and
 is not a count of unique people. Chat nicknames and current public pages are visible to other
 admitted readers, even before a chat message is sent.
@@ -184,15 +188,18 @@ names are saved locally. Deploy the presence Worker before the main site when ch
 
 New chat messages can show a local unread badge while the presence connection is active; the
 badge clears when the chat is visible. It is per tab, best effort, and does not send push notifications.
+Replies store just a parent ID. The verified owner can delete messages or mute a guest nickname
+(case-insensitive) for an hour. Guest names are unverified and reusable; a mute affects the name,
+not an account. The presence Worker checks signed owner expiry even on long-lived connections.
+
 Cursor movement, one of `👋 ❤️ 💡 😂 ✨`, and a fixed share sparkle stay within the same page.
 The coordinator receives registered public page keys, public titles, and a daily keyed digest for
 connection limits, never query strings, fragments, highlighted quote text, raw IP addresses, or
 user agents. The digest is an internal socket tag held for the connection's lifetime; it is not
 sent to readers or written to application databases.
 
-The browser waits until the page has been visible for two seconds before connecting. The feature
-is on by default and has a persistent **Hide live readers** preference, which also removes the tab
-from the sitewide roster. Hidden tabs stop sending; after 30 hidden seconds the socket closes. The
+The browser waits until the page has been visible for two seconds before connecting. The roster
+is on by default. New sockets need explicit view and share flags for cursor traffic. Hidden tabs stop sending; after 30 hidden seconds the socket closes. The
 sitewide coordinator admits at most 1,024 sockets, 32 per page, and 64 per keyed address; ingress
 also limits connections to 60 per minute per address. The concurrent cap checks the current and
 previous daily keys, so connections open for more than two calendar days can age out of that cap.
@@ -224,9 +231,9 @@ an untagged version while sitewide sockets remain connected; first drain those c
 the old Worker could send page-specific cursor traffic across pages.
 
 For a fast production smoke test, open public pages in two normal browser contexts and confirm
-each sees the other reader and the correct public page. On the same page, confirm a cursor and
+each sees the other reader and the correct public page. On the same page, first verify no tags or position frames. Enable cursor sharing in one tab and viewing in the other. Confirm a cursor and
 reaction travel. Then verify hiding persists across reloads and removes the reader from the roster,
-mobile emulation shows the reading rail, a highlighted quote opens sharing, and browser WebSocket
+mobile emulation shows the reading rail only after opting in, a highlighted quote opens sharing, and browser WebSocket
 frames contain no selected text, query string, or fragment. An overflowed page or sitewide room
 closes excess clients with `1013`; malformed/abusive frames close with `1008`.
 

@@ -8,6 +8,8 @@
 	import { PRESENCE_NICK_INTERVAL_MS } from '$lib/presence-contracts';
 	import {
 		PRESENCE_ADMISSION_PREFIX,
+		PRESENCE_PREFERENCES_KEY,
+		QUIET_PRESENCE,
 		PRESENCE_SHARE_CELEBRATION_EVENT,
 		PRESENCE_SHARE_REQUEST_EVENT,
 		PRESENCE_VISIBILITY_KEY,
@@ -57,6 +59,8 @@
 	let followScrollArmed = false;
 	let armFollowFrame = 0;
 	let hidden = false;
+	let preferences = QUIET_PRESENCE;
+	$: viewing = preferences.cursors || preferences.positions;
 	let admitted = false;
 	let connected = false;
 	let siteSnapshotComplete = false;
@@ -64,6 +68,15 @@
 	let reducedMotion = false;
 	let stopped = false;
 	let clock = Date.now();
+	let wave = '';
+	let waveTimer = 0;
+	let clockTimer = 0;
+	$: if (mounted) updateClock(viewing && !hidden);
+	/** @param {boolean} active */
+	function updateClock(active) {
+		window.clearInterval(clockTimer);
+		if (active) clockTimer = window.setInterval(() => (clock = Date.now()), 250);
+	}
 	let viewportTick = 0;
 	let reconnectAttempt = 0;
 	let celebrated = false;
@@ -73,7 +86,10 @@
 	let lastSentNick = '';
 	let lastNickAt = 0;
 	$: if (mounted && typeof nick === 'string' && typeof ownerToken === 'string') scheduleNick();
-	$: peerList = [...peers.values()].filter((peer) => peer.id !== selfId);
+	$: peerList = [...peers.values()].filter(
+		(peer) =>
+			peer.id !== selfId && (peer.mode === 'r' ? preferences.positions : preferences.cursors)
+	);
 	$: readersByPage = [...siteReaders.entries()].reduce((pages, [id, reader]) => {
 		if (id !== selfId) {
 			const readers = pages.get(reader.key) || [];
@@ -95,6 +111,9 @@
 	$: dispatch('change', {
 		pageKey,
 		hidden,
+		preferences,
+		wave,
+		ownerOnline: [...siteReaders.values()].some((reader) => reader.nick === OWNER_NICK),
 		admitted,
 		connected: connected && siteSnapshotComplete,
 		stopped,
@@ -119,7 +138,12 @@
 		const target = pendingReaderFollow();
 		if (!target || target.pageKey !== pageKey || hidden) return;
 		const peer = peers.get(target.id);
-		if (!peer || peer.id === selfId) return;
+		if (
+			!peer ||
+			peer.id === selfId ||
+			(peer.mode === 'r' ? !preferences.positions : !preferences.cursors)
+		)
+			return;
 		clearReaderFollow();
 		const position = peerPosition(peer, viewportTick);
 		window.scrollTo({
@@ -131,7 +155,7 @@
 	/** Jump to a live reader now, or when their destination page has connected. */
 	/** @param {string} id @param {string} targetPageKey */
 	export function followReader(id, targetPageKey) {
-		if (hidden || !admitted || !connected || id === selfId) return;
+		if (!viewing || hidden || !admitted || !connected || id === selfId) return;
 		queueReaderFollow(id, targetPageKey);
 		if (targetPageKey === pageKey) {
 			completeReaderFollow();
@@ -177,7 +201,12 @@
 
 	/** @param {number} x @param {number} y @param {'d' | 'r' | 't'} mode @param {number} interval @param {number} movement */
 	function sendPosition(x, y, mode, interval, movement) {
-		if (hidden || document.visibilityState !== 'visible' || socket?.readyState !== WebSocket.OPEN)
+		if (
+			!preferences.sharing ||
+			hidden ||
+			document.visibilityState !== 'visible' ||
+			socket?.readyState !== WebSocket.OPEN
+		)
 			return;
 		const now = Date.now();
 		const next = { x, y };
@@ -217,12 +246,14 @@
 	}
 
 	function sendReadingDepth() {
+		if (!preferences.sharing) return;
 		const height = Math.max(document.documentElement.scrollHeight, window.innerHeight);
 		const depth = (window.scrollY + window.innerHeight / 2) / height;
 		sendPosition(0.985, depth, 'r', 1_000, 0.0001);
 	}
 
 	function sendViewportPosition() {
+		if (!preferences.sharing) return;
 		if (isMobile || !lastPointer) {
 			sendReadingDepth();
 			return;
@@ -240,13 +271,14 @@
 
 	/** @param {PointerEvent} event */
 	function handlePointerMove(event) {
-		if (isMobile || event.pointerType === 'touch') return;
+		if (!preferences.sharing || isMobile || event.pointerType === 'touch') return;
 		lastPointer = { x: event.clientX, y: event.clientY };
 		sendViewportPosition();
 	}
 
 	/** @param {TouchEvent} event */
 	function handleTouch(event) {
+		if (!preferences.sharing) return;
 		const touch = event.touches[0] || event.changedTouches[0];
 		if (!touch) return;
 		const width = Math.max(document.documentElement.scrollWidth, window.innerWidth);
@@ -271,7 +303,12 @@
 
 	/** @param {MessageEvent} event */
 	function handleMessage(event) {
-		if (typeof event.data !== 'string' || event.data.length > 8_192) return;
+		if (
+			event.currentTarget !== socket ||
+			typeof event.data !== 'string' ||
+			event.data.length > 8_192
+		)
+			return;
 		let raw;
 		try {
 			raw = JSON.parse(event.data);
@@ -299,6 +336,14 @@
 			selfId = frame.selfId;
 			peers = new SvelteMap(frame.peers.map((peer) => [peer.id, peer]));
 			syncNick();
+		} else if (frame.type === 'reaction' && !peerList.some((peer) => peer.id === frame.id)) {
+			// Keep an explicit wave visible in the pill even without a cursor.
+			wave = frame.reaction;
+			window.clearTimeout(waveTimer);
+			waveTimer = window.setTimeout(() => (wave = ''), 1800);
+		} else if (!viewing) {
+			// Chat notices and the reader roster are independent of the cursor layer.
+			return;
 		} else if (frame.type === 'snapshot') {
 			peers = new SvelteMap(peers);
 			for (const peer of frame.peers) peers.set(peer.id, peer);
@@ -337,6 +382,7 @@
 	/** @param {boolean} immediate */
 	function disconnect(immediate = false) {
 		connected = false;
+		wave = '';
 		window.clearTimeout(positionTimer);
 		if (pendingReaderFollow()?.pageKey === pageKey) clearReaderFollow();
 		const current = socket;
@@ -361,9 +407,12 @@
 		)
 			return;
 		const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-		const nextSocket = new WebSocket(
+		const url = new URL(
 			`${protocol}//${location.host}/api/presence/${encodeURIComponent(pageKey)}`
 		);
+		if (preferences.cursors || preferences.positions) url.searchParams.set('view', '1');
+		if (preferences.sharing) url.searchParams.set('share', '1');
+		const nextSocket = new WebSocket(url.href);
 		socket = nextSocket;
 		nextSocket.addEventListener('message', handleMessage);
 		nextSocket.addEventListener('open', () => {
@@ -373,9 +422,7 @@
 			lastPosition = null;
 			lastSentNick = '';
 			lastNickAt = 0;
-			// If no pointer is known yet, publish the viewport instead of the
-			// server's default cursor position.
-			sendViewportPosition();
+			if (preferences.sharing) sendViewportPosition();
 		});
 		nextSocket.addEventListener('close', (event) => {
 			if (socket !== nextSocket) return;
@@ -403,10 +450,48 @@
 		nextSocket.addEventListener('error', () => nextSocket.close());
 	}
 
+	function loadPreferences() {
+		try {
+			const saved = JSON.parse(localStorage.getItem(PRESENCE_PREFERENCES_KEY) || '{}');
+			return {
+				cursors: saved.cursors === true,
+				sharing: saved.sharing === true,
+				positions: saved.positions === true
+			};
+		} catch {
+			return QUIET_PRESENCE;
+		}
+	}
+
+	/** @param {import('$lib/presence-client').PresencePreferences} next */
+	export function setPreferences(next, persist = true) {
+		const reconnect =
+			next.sharing !== preferences.sharing ||
+			(next.cursors || next.positions) !== (preferences.cursors || preferences.positions);
+		preferences = next;
+		try {
+			if (persist) localStorage.setItem(PRESENCE_PREFERENCES_KEY, JSON.stringify(next));
+		} catch {
+			// In-memory choices still work for this page.
+		}
+		if (!reconnect) return;
+		// Cursor sharing belongs to one socket. Closing it also removes our
+		// last position from other readers' pages and future snapshots.
+		window.clearTimeout(handleTouch.fadeTimer);
+		localTouch = lastPointer = null;
+		lastPosition = null;
+		clearReaderFollow();
+		disconnect(true);
+		connect();
+	}
+
 	/** @param {boolean} nextHidden */
 	export function setHidden(nextHidden, persist = true) {
 		hidden = nextHidden;
-		if (hidden) clearReaderFollow();
+		if (hidden) {
+			clearReaderFollow();
+			setPreferences(QUIET_PRESENCE, persist);
+		}
 		try {
 			if (persist && hidden) localStorage.setItem(PRESENCE_VISIBILITY_KEY, 'yes');
 			else if (persist) localStorage.removeItem(PRESENCE_VISIBILITY_KEY);
@@ -466,6 +551,7 @@
 					? new Intl.DisplayNames([navigator.language], { type: 'region' })
 					: null;
 			hidden = localStorage.getItem(PRESENCE_VISIBILITY_KEY) === 'yes';
+			preferences = hidden ? QUIET_PRESENCE : loadPreferences();
 			const admissionKey = `${PRESENCE_ADMISSION_PREFIX}${pageKey}`;
 			const stored = sessionStorage.getItem(admissionKey);
 			admitted = decideAdmission(admissionRate, stored);
@@ -473,7 +559,11 @@
 		} catch {
 			admitted = decideAdmission(admissionRate, null);
 		}
-		if ((hidden || !admitted) && pendingReaderFollow()?.pageKey === pageKey) clearReaderFollow();
+		if (
+			((!preferences.cursors && !preferences.positions) || hidden || !admitted) &&
+			pendingReaderFollow()?.pageKey === pageKey
+		)
+			clearReaderFollow();
 
 		let hiddenCloseTimer = 0;
 		let connectTimer = 0;
@@ -494,6 +584,7 @@
 		};
 		/** @param {Event} event */
 		const handleViewport = (event) => {
+			if (!viewing && !preferences.sharing) return;
 			viewportTick += 1;
 			if (event.type === 'scroll' && followScrollArmed) cancelPendingFollow();
 			sendViewportPosition();
@@ -512,13 +603,16 @@
 				cancelPendingFollow();
 		};
 		const handleCelebration = () => {
-			if (celebrated) return;
+			if (!preferences.sharing || celebrated) return;
 			celebrated = true;
 			send(celebrationFrame());
 		};
 		/** @param {StorageEvent} event */
 		const handleStorage = (event) => {
-			if (event.key === PRESENCE_VISIBILITY_KEY) setHidden(event.newValue === 'yes', false);
+			if (event.key === PRESENCE_PREFERENCES_KEY || event.key === null)
+				setPreferences(hidden ? QUIET_PRESENCE : loadPreferences(), false);
+			if (event.key === PRESENCE_VISIBILITY_KEY || event.key === null)
+				setHidden(event.newValue === 'yes', false);
 		};
 
 		mounted = true;
@@ -534,7 +628,6 @@
 		window.addEventListener('resize', handleViewport);
 		window.addEventListener(PRESENCE_SHARE_CELEBRATION_EVENT, handleCelebration);
 		window.addEventListener('storage', handleStorage);
-		const clockTimer = window.setInterval(() => (clock = Date.now()), 250);
 
 		return () => {
 			mounted = false;
@@ -546,6 +639,7 @@
 			window.clearTimeout(nickTimer);
 			window.clearTimeout(positionTimer);
 			window.cancelAnimationFrame(armFollowFrame);
+			window.clearTimeout(waveTimer);
 			window.clearInterval(clockTimer);
 			document.removeEventListener('visibilitychange', handleVisibility);
 			window.removeEventListener('pointermove', handlePointerMove);
@@ -564,80 +658,78 @@
 	});
 </script>
 
-{#if admitted || hidden}
+{#if admitted && viewing && !hidden}
 	<div class:reduced={reducedMotion} class="live-presence" aria-live="polite">
-		{#if !hidden}
-			<div class="reading-rail" aria-hidden="true"></div>
-			{#each peerList as peer (peer.id)}
-				{@const position = peerPosition(peer, viewportTick)}
-				{@const readingDepth =
-					(position.y + window.scrollY) /
-					Math.max(document.documentElement.scrollHeight, window.innerHeight)}
-				{@const flag = countryFlag(peer.country)}
-				{@const name = siteReaders.get(peer.id)?.nick || `reader${peer.id.slice(0, 4)}`}
-				{@const owner = name === OWNER_NICK}
-				{@const color = owner ? '#ffd166' : peer.color}
-				{@const label = peerLabel(peer.country, owner ? 'swyx, site owner' : name)}
-				{#if peer.mode === 'r'}
-					<span
-						class:owner
-						class="rail-marker"
-						style={`--presence-y:${Math.min(0.94, Math.max(0.06, readingDepth))};--presence-color:${color}`}
-						title={label}
-						aria-label={label}>{flag}<span class="rail-name" aria-hidden="true">{name}</span></span
-					>
-				{:else if position.y < 0 || position.y > innerHeight - 21}
-					<span
-						class:bottom={position.y > innerHeight - 21}
-						class:owner
-						class="offscreen-marker"
-						style={`--presence-x:${Math.min(innerWidth - 36, Math.max(14, position.x))}px;--presence-color:${color}`}
-						title={label}
-						aria-label={`${label}, ${position.y < 0 ? 'above' : 'below'} the viewport`}
-						>{flag} {name}</span
-					>
-				{:else}
-					<span
-						class:temporary={peer.mode === 't' && clock - peer.updatedAt < 1_500}
-						class:owner
-						class="remote-cursor"
-						style={`--presence-x:${position.x}px;--presence-y:${position.y}px;--presence-color:${color}`}
-						title={label}
-						aria-label={label}
-					>
-						<svg viewBox="0 0 24 28" aria-hidden="true"
-							><path d="M2 2v21l5.3-5.2 3.7 8.1 4-1.9-3.7-7.8h7.4L2 2Z" /></svg
-						>
-						<span
-							class:above={position.y > innerHeight - 55}
-							class:flip={position.x > innerWidth - 220}
-							class="country-tag">{flag} {name}</span
-						>
-					</span>
-				{/if}
-				{#if peer.reaction && clock - peer.reactionAt < 1_800}
-					<span
-						class="peer-reaction"
-						style={`--presence-x:${Math.min(innerWidth - 42, Math.max(18, position.x))}px;--presence-y:${Math.min(innerHeight - 44, Math.max(28, position.y))}px`}
-						>{peer.reaction}</span
-					>
-				{/if}
-				{#if clock - peer.celebrationAt < 1_400}
-					<span
-						class="peer-celebration"
-						style={`--presence-x:${Math.min(innerWidth - 42, Math.max(18, position.x))}px;--presence-y:${Math.min(innerHeight - 44, Math.max(28, position.y))}px`}
-						>✨</span
-					>
-				{/if}
-			{/each}
-
-			{#if localTouch}
+		{#if preferences.positions}<div class="reading-rail" aria-hidden="true"></div>{/if}
+		{#each peerList as peer (peer.id)}
+			{@const position = peerPosition(peer, viewportTick)}
+			{@const readingDepth =
+				(position.y + window.scrollY) /
+				Math.max(document.documentElement.scrollHeight, window.innerHeight)}
+			{@const flag = countryFlag(peer.country)}
+			{@const name = siteReaders.get(peer.id)?.nick || `reader${peer.id.slice(0, 4)}`}
+			{@const owner = name === OWNER_NICK}
+			{@const color = owner ? '#ffd166' : peer.color}
+			{@const label = peerLabel(peer.country, owner ? 'swyx, site owner' : name)}
+			{#if peer.mode === 'r'}
 				<span
-					class="local-touch"
-					style={`--presence-x:${localTouch.x}px;--presence-y:${localTouch.y}px`}
-					aria-hidden="true">◌</span
+					class:owner
+					class="rail-marker"
+					style={`--presence-y:${Math.min(0.94, Math.max(0.06, readingDepth))};--presence-color:${color}`}
+					title={label}
+					aria-label={label}>{flag}<span class="rail-name" aria-hidden="true">{name}</span></span
+				>
+			{:else if position.y < 0 || position.y > innerHeight - 21}
+				<span
+					class:bottom={position.y > innerHeight - 21}
+					class:owner
+					class="offscreen-marker"
+					style={`--presence-x:${Math.min(innerWidth - 36, Math.max(14, position.x))}px;--presence-color:${color}`}
+					title={label}
+					aria-label={`${label}, ${position.y < 0 ? 'above' : 'below'} the viewport`}
+					>{flag} {name}</span
+				>
+			{:else}
+				<span
+					class:temporary={peer.mode === 't' && clock - peer.updatedAt < 1_500}
+					class:owner
+					class="remote-cursor"
+					style={`--presence-x:${position.x}px;--presence-y:${position.y}px;--presence-color:${color}`}
+					title={label}
+					aria-label={label}
+				>
+					<svg viewBox="0 0 24 28" aria-hidden="true"
+						><path d="M2 2v21l5.3-5.2 3.7 8.1 4-1.9-3.7-7.8h7.4L2 2Z" /></svg
+					>
+					<span
+						class:above={position.y > innerHeight - 55}
+						class:flip={position.x > innerWidth - 220}
+						class="country-tag">{flag} {name}</span
+					>
+				</span>
+			{/if}
+			{#if peer.reaction && clock - peer.reactionAt < 1_800}
+				<span
+					class="peer-reaction"
+					style={`--presence-x:${Math.min(innerWidth - 42, Math.max(18, position.x))}px;--presence-y:${Math.min(innerHeight - 44, Math.max(28, position.y))}px`}
+					>{peer.reaction}</span
 				>
 			{/if}
+			{#if clock - peer.celebrationAt < 1_400}
+				<span
+					class="peer-celebration"
+					style={`--presence-x:${Math.min(innerWidth - 42, Math.max(18, position.x))}px;--presence-y:${Math.min(innerHeight - 44, Math.max(28, position.y))}px`}
+					>✨</span
+				>
+			{/if}
+		{/each}
+
+		{#if localTouch && preferences.cursors}
+			<span
+				class="local-touch"
+				style={`--presence-x:${localTouch.x}px;--presence-y:${localTouch.y}px`}
+				aria-hidden="true">◌</span
+			>
 		{/if}
 	</div>
 {/if}

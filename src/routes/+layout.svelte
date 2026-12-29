@@ -6,6 +6,7 @@
 	let siteSearch;
 	import ReadCounter from '../components/ReadCounter.svelte';
 	import LivePresence from '../components/LivePresence.svelte';
+	import { QUIET_PRESENCE } from '$lib/presence-client';
 	import LiveChat from '../components/LiveChat.svelte';
 	import SelectionShare from '../components/SelectionShare.svelte';
 	import { env } from '$env/dynamic/public';
@@ -29,7 +30,7 @@
 	$: presenceAdmissionRate = Number(env.PUBLIC_PRESENCE_ADMISSION_RATE ?? 1);
 	$: immersiveTool = $page.url.pathname === '/tools/box' || $page.url.pathname === '/tools/draw';
 	$: privateTabTool = $page.url.pathname === '/tools/tabs';
-	let chatCollapsed = false;
+	let chatCollapsed = true;
 	let nick = '';
 	let ownerToken = '';
 	/** @type {LiveChat | undefined} */
@@ -40,6 +41,9 @@
 	const noPresence = {
 		pageKey: null,
 		hidden: false,
+		preferences: QUIET_PRESENCE,
+		ownerOnline: false,
+		wave: '',
 		admitted: false,
 		connected: false,
 		stopped: false,
@@ -99,6 +103,7 @@
 			bind:ownerToken
 			allowSidebar={!immersiveTool}
 			presence={chatPresence}
+			onPresencePreferences={(next) => livePresence?.setPreferences(next)}
 			onPresenceVisibility={(hidden) => livePresence?.setHidden(hidden)}
 			onPresenceReaction={(reaction) => livePresence?.react(reaction)}
 			onPresenceShare={(event) => livePresence?.requestShare(event)}

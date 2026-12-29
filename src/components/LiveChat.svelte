@@ -2,7 +2,7 @@
 	import { onMount, tick } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import { resolve } from '$app/paths';
-	import { PRESENCE_REACTIONS } from '$lib/presence-client';
+	import { QUIET_PRESENCE, PRESENCE_REACTIONS } from '$lib/presence-client';
 	import {
 		CHAT_NICK_LIMIT,
 		OWNER_NICK,
@@ -11,7 +11,7 @@
 	} from '$lib/chat-nick';
 
 	/** @type {boolean} */
-	export let collapsed = false;
+	export let collapsed = true;
 	/** @type {boolean} */
 	export let allowSidebar = true;
 	/** @type {string} */
@@ -20,6 +20,9 @@
 	/** @type {import('$lib/presence-client').PresenceSummary} */
 	export let presence = {
 		pageKey: null,
+		preferences: QUIET_PRESENCE,
+		ownerOnline: false,
+		wave: '',
 		hidden: false,
 		admitted: false,
 		connected: false,
@@ -29,6 +32,8 @@
 	};
 	/** @type {(hidden: boolean) => void} */
 	export let onPresenceVisibility = () => {};
+	/** @type {(preferences: import('$lib/presence-client').PresencePreferences) => void} */
+	export let onPresencePreferences = () => {};
 	/** @type {(reaction: string) => void} */
 	export let onPresenceReaction = () => {};
 	/** @type {(event: MouseEvent) => void} */
@@ -36,13 +41,13 @@
 	/** @type {(id: string, pageKey: string) => void} */
 	export let onFollowReader = () => {};
 
-	/** @typedef {{ id: string, nick: string, owner?: boolean, text: string, createdAt: number }} ChatMessage */
+	/** @typedef {{ id: string, nick: string, owner?: boolean, replyTo?: string, text: string, createdAt: number }} ChatMessage */
 	/** @typedef {{ x: number, y: number, width: number, height: number }} Geometry */
 	/** @type {ChatMessage[]} */
 	let messages = [];
 	/** @type {WebSocket | null} */
 	let socket = null;
-	/** @type {{ requestId: string, text: string | null } | null} */
+	/** @type {{ requestId: string, text: string | null, action?: string } | null} */
 	let pending = null;
 	/** @type {HTMLButtonElement | undefined} */
 	let launcher;
@@ -68,6 +73,50 @@
 	let privateNick = false;
 	let expiryOwnerTimer = 0;
 	let draft = '';
+	let replyTo = '';
+	let notice = '';
+	let now = Date.now();
+	const openKey = 'swyx:chat:open:v1';
+	$: hereCount = presence.pages.find((page) => page.key === presence.pageKey)?.count ?? 0;
+	$: replyParent = messages.find((message) => message.id === replyTo);
+	/** @param {number} timestamp @param {number} current */
+	function age(timestamp, current) {
+		const minutes = Math.floor((current - timestamp) / 60000);
+		if (minutes < 1) return 'just now';
+		if (minutes < 60) return minutes + 'm ago';
+		return Math.floor(minutes / 60) + 'h ago';
+	}
+
+	/** @param {keyof import('$lib/presence-client').PresencePreferences} key @param {boolean} enabled */
+	function setPreference(key, enabled) {
+		onPresencePreferences({ ...presence.preferences, [key]: enabled });
+	}
+
+	function saveChatChoice() {
+		try {
+			localStorage.setItem(openKey, collapsed ? 'closed' : 'open');
+		} catch {
+			// Keep the choice for this visit when storage is disabled.
+		}
+	}
+
+	/** @param {'delete'|'mute'} action @param {ChatMessage} message */
+	function moderate(action, message) {
+		if (!ownerToken || pending || socket?.readyState !== WebSocket.OPEN) return;
+		if (
+			!window.confirm(
+				action === 'delete'
+					? 'Delete this message for everyone?'
+					: 'Mute everyone using the guest nickname “' + message.nick + '” for one hour?'
+			)
+		)
+			return;
+		const requestId = crypto.randomUUID();
+		pending = { requestId, text: null, action };
+		error = notice = '';
+		socket.send(JSON.stringify({ type: action, requestId, id: message.id, ownerToken }));
+	}
+
 	const quickMessages = [
 		{ label: '👋 intro', text: "hey everyone, i'm from ___ 👋" },
 		{ label: '💬 a/s/l', text: 'a/s/l? mine is ___ / ___ / ___' },
@@ -103,7 +152,7 @@
 	$: launcherStatus = presence.hidden
 		? 'Readers hidden'
 		: presence.connected
-			? `${presence.otherCount} ${presence.otherCount === 1 ? 'other' : 'others'} here`
+			? `${presence.otherCount} ${presence.otherCount === 1 ? 'reader' : 'readers'}`
 			: 'Live readers';
 	const retentionMs = 48 * 60 * 60 * 1000;
 	const geometryKey = 'swyx:chat:geometry:v1';
@@ -378,8 +427,15 @@
 				expireMessages();
 				void scrollLatest();
 			}
+		} else if (frame.type === 'deleted') {
+			messages = messages.filter((message) => message.id !== frame.id);
 		} else if (frame.type === 'ack' && pending && frame.requestId === pending.requestId) {
-			if (draft.trim() === pending.text) draft = '';
+			if (pending.text !== null) {
+				replyTo = '';
+				if (draft.trim() === pending.text) draft = '';
+			}
+			if (pending.action)
+				notice = pending.action === 'mute' ? 'Nickname muted for one hour.' : 'Message deleted.';
 			if (typeof frame.ownerToken === 'string') {
 				ownerToken = frame.ownerToken;
 				nickDraft = OWNER_NICK;
@@ -451,21 +507,32 @@
 		next.addEventListener('error', () => next.close());
 	}
 
-	async function openChat() {
+	let openedFromSettings = false;
+	/** @type {HTMLButtonElement | undefined} */
+	let settingsButton;
+
+	async function openChat(readers = false) {
+		openedFromSettings = readers;
+		showReaders = readers;
 		geometry = restoreGeometry(preferredGeometry);
 		collapsed = false;
+		now = Date.now();
+		if (!showReaders) saveChatChoice();
 		if (!showReaders && document.visibilityState === 'visible') unread = 0;
 		reconnectAttempt = 0;
-		connect();
+		if (!readers) connect();
 		await tick();
-		panel?.focus({ preventScroll: true });
+		if (showReaders) focusReaderSettings();
+		else panel?.focus({ preventScroll: true });
 	}
 
 	async function closeChat() {
 		collapsed = true;
+		showReaders = false;
+		saveChatChoice();
 		disconnect();
 		await tick();
-		launcher?.focus({ preventScroll: true });
+		(openedFromSettings ? settingsButton : launcher)?.focus({ preventScroll: true });
 	}
 
 	/** @param {MouseEvent} event */
@@ -515,6 +582,8 @@
 	function submitChat(text) {
 		if (!nickDraft.trim() || pending || socket?.readyState !== WebSocket.OPEN) return;
 		if (text === null && !privateNick) return;
+		if (text?.includes('___')) return;
+		notice = '';
 		commitGuest();
 		const requestId = crypto.randomUUID();
 		pending = { requestId, text };
@@ -525,7 +594,13 @@
 				? { ownerHandle: nickDraft }
 				: { nick };
 		socket.send(
-			JSON.stringify({ type: text === null ? 'identify' : 'message', requestId, ...identity, text })
+			JSON.stringify({
+				type: text === null ? 'identify' : 'message',
+				requestId,
+				...identity,
+				text,
+				...(text && replyTo ? { replyTo } : {})
+			})
 		);
 	}
 
@@ -552,19 +627,25 @@
 		}
 	}
 
+	function focusReaderSettings() {
+		const first = /** @type {HTMLElement | null | undefined} */ (
+			readerPanel?.querySelector('input, a, button:not([disabled])')
+		);
+		(first ?? readerPanel)?.focus({ preventScroll: true });
+	}
+
 	async function toggleReaders() {
 		if (!showReaders) {
 			previousLogScroll = log?.scrollTop ?? 0;
 			wasAtLogBottom = !log || log.scrollHeight - log.clientHeight - log.scrollTop <= 2;
 			showReaders = true;
 			await tick();
-			const firstControl = /** @type {HTMLElement | null | undefined} */ (
-				readerPanel?.querySelector('a, button:not([disabled])')
-			);
-			(firstControl ?? readerPanel)?.focus({ preventScroll: true });
+			focusReaderSettings();
 			return;
 		}
 		showReaders = false;
+		if (!socket) connect();
+		saveChatChoice();
 		if (document.visibilityState === 'visible') unread = 0;
 		followLogEnd = wasAtLogBottom;
 		logAnchor = previousLogScroll;
@@ -640,9 +721,10 @@
 
 	onMount(() => {
 		wideLayout = matchMedia('(min-width: 1500px)').matches;
-		collapsed = !wideLayout || !allowSidebar;
+		collapsed = true;
 		preferredGeometry = loadGeometry(wideLayout);
 		try {
+			collapsed = localStorage.getItem(openKey) !== 'open';
 			nickDraft = normalizeGuestNick(localStorage.getItem('swyx:chat:nick:v1')) || '';
 		} catch {
 			// Guest nicknames also work without browser storage.
@@ -653,6 +735,9 @@
 			if (!nickDraft) nickDraft = `reader${Math.floor(1000 + Math.random() * 9000)}`;
 			commitGuest();
 		}
+		const ageTimer = window.setInterval(() => {
+			if (!collapsed && !showReaders) now = Date.now();
+		}, 30_000);
 		ready = true;
 		if (!collapsed) connect();
 		const onVisibility = () => {
@@ -677,6 +762,7 @@
 		return () => {
 			window.clearTimeout(expiryOwnerTimer);
 			ownerToken = '';
+			window.clearInterval(ageTimer);
 			destroyed = true;
 			disconnect();
 			window.clearTimeout(expiryTimer);
@@ -692,29 +778,41 @@
 <svelte:window on:pointerdown={closeInfoOutside} />
 
 {#if ready}
-	<button
-		class="chat-launcher"
-		type="button"
-		bind:this={launcher}
-		aria-label={collapsed ? 'Open swyx.irc chat' : 'Close swyx.irc chat'}
-		title={collapsed ? 'Open swyx.irc chat' : 'Close swyx.irc chat'}
-		aria-describedby="chat-reader-summary"
-		aria-expanded={!collapsed}
-		aria-controls="live-chat"
-		on:click={() => (collapsed ? openChat() : closeChat())}
-	>
-		<span
-			class:online={presence.connected && !presence.hidden}
-			class="launcher-dot"
-			aria-hidden="true"
-		></span>
-		{launcherStatus} <span aria-hidden="true">· 👋</span>
-		{#if unread}<span class="unread-badge" aria-hidden="true">{unread > 99 ? '99+' : unread}</span
-			>{/if}
-		<span id="chat-reader-summary" class="visually-hidden" aria-live="polite"
-			>{readerStatus}{unread ? `; ${unreadLabel}` : ''}</span
+	<div class="chat-launcher">
+		<button
+			type="button"
+			bind:this={settingsButton}
+			aria-label="Live reader settings"
+			title="Live reader settings"
+			aria-describedby="chat-reader-summary"
+			aria-expanded={!collapsed && showReaders}
+			aria-controls="chat-readers"
+			on:click={() => (collapsed ? openChat(true) : showReaders ? closeChat() : toggleReaders())}
 		>
-	</button>
+			<span
+				class:online={presence.connected && !presence.hidden}
+				class="launcher-dot"
+				aria-hidden="true"
+			></span>
+			{launcherStatus}{#if presence.wave}<span role="status"> {presence.wave}</span>{/if}
+		</button>
+		<button
+			type="button"
+			bind:this={launcher}
+			aria-label={collapsed || showReaders ? 'Open swyx.irc chat' : 'Close swyx.irc chat'}
+			aria-describedby="chat-reader-summary"
+			aria-expanded={!collapsed && !showReaders}
+			aria-controls="live-chat"
+			on:click={() => (collapsed ? openChat() : showReaders ? toggleReaders() : closeChat())}
+		>
+			Chat{#if unread}<span class="unread-badge" aria-hidden="true"
+					>{unread > 99 ? '99+' : unread}</span
+				>{/if}
+		</button>
+		<span id="chat-reader-summary" class="visually-hidden" aria-live="polite"
+			>{readerStatus}{unread ? ' · ' + unreadLabel : ''}</span
+		>
+	</div>
 	{#if !collapsed}
 		<!-- Escape dismisses the region when focus is inside it. -->
 		<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
@@ -750,13 +848,19 @@
 				>
 					<span class="chat-grip" aria-hidden="true">⠿</span>
 					<span class="chat-title-copy" aria-hidden="true">
-						<span class="chat-name"><span>#</span> swyx.irc</span>
-						<span class="chat-status" title={status}>
-							<span class:online={status === 'Connected'} aria-hidden="true">●</span>
+						<span class="chat-name"
+							>{#if showReaders}Live readers{:else}<span>#</span> swyx.irc{/if}</span
+						>
+						<span class="chat-status" title={showReaders ? readerStatus : status}>
+							<span
+								class:online={showReaders ? presence.connected : status === 'Connected'}
+								aria-hidden="true">●</span
+							>
 						</span>
 					</span>
 				</button>
-				<span class="visually-hidden" aria-live="polite">{status}</span>
+				<span class="visually-hidden" aria-live="polite">{showReaders ? readerStatus : status}</span
+				>
 				{#if wideLayout}
 					<button
 						type="button"
@@ -773,12 +877,29 @@
 							Public chat. Gold marks the site owner. Other nicknames are unverified and visible
 							with your page. Messages disappear after 48 hours. Backups may persist up to 30 days.
 						</p>
-						<label><input type="checkbox" bind:checked={showTimestamps} /> Show timestamps</label>
+						<label
+							><input type="checkbox" bind:checked={showTimestamps} /> Show exact timestamps</label
+						>
 					</div>
 				</details>
 				<button type="button" class="chat-close" aria-label="Close chat" on:click={closeChat}
 					>×</button
 				>
+			</div>
+			<div class="presence-bar">
+				<button
+					type="button"
+					aria-controls="chat-readers"
+					aria-expanded={showReaders}
+					on:click={toggleReaders}
+				>
+					{showReaders ? '← Chat' : 'Reader settings'}
+				</button>
+				{#if presence.pageKey || presence.hidden}
+					<button type="button" on:click={() => onPresenceVisibility(!presence.hidden)}>
+						{presence.hidden ? 'Show live readers' : 'Hide live readers'}
+					</button>
+				{/if}
 			</div>
 			<div class="chat-stage">
 				{#if showReaders}
@@ -792,14 +913,38 @@
 					>
 						<p class="readers-heading">{readerStatus}</p>
 						{#if presence.hidden}
-							<p>Live readers and your page are hidden.</p>
-							<button
-								type="button"
-								class="reader-action"
-								on:click={() => onPresenceVisibility(false)}>Show live readers</button
-							>
+							<p>Your tab is off the reader list. Chat still works.</p>
 						{:else if presence.pageKey && presence.admitted}
+							<fieldset class="reader-options">
+								<legend>Cursor settings</legend>
+								<label
+									><input
+										type="checkbox"
+										checked={presence.preferences.cursors}
+										on:change={(event) => setPreference('cursors', event.currentTarget.checked)}
+									/> Show other cursors</label
+								>
+								<label
+									><input
+										type="checkbox"
+										checked={presence.preferences.sharing}
+										on:change={(event) => setPreference('sharing', event.currentTarget.checked)}
+									/> Share my cursor</label
+								>
+								<p>Shares your pointer, taps and scroll position with readers on this page.</p>
+								<label
+									><input
+										type="checkbox"
+										checked={presence.preferences.positions}
+										on:change={(event) => setPreference('positions', event.currentTarget.checked)}
+									/> Show reading positions</label
+								>
+								<p>Shows a marker at each shared reading position.</p>
+							</fieldset>
 							{#if presence.connected}
+								<p>
+									{hereCount} on this page · {Math.max(0, presence.otherCount - hereCount)} elsewhere
+								</p>
 								{#if presence.pages.length}
 									<ul class="reader-pages">
 										{#each presence.pages as item (item.key)}
@@ -832,9 +977,12 @@
 								{/if}
 							{/if}
 							<p>
-								Your nickname and current public page are visible to other readers. Gold marks the
-								site owner. Counts are connected tabs.
+								Your nickname and current public page are visible to other readers. Hide live
+								readers to leave the list. Gold marks the site owner. Counts are connected tabs.
 							</p>
+							<button type="button" class="reader-action" on:click={onPresenceShare}
+								>Share this page ✨</button
+							>
 							<div class="reader-reactions" aria-label="Wave to readers on this page">
 								{#each PRESENCE_REACTIONS as reaction (reaction)}
 									<button
@@ -845,14 +993,6 @@
 									>
 								{/each}
 							</div>
-							<button type="button" class="reader-action" on:click={onPresenceShare}
-								>Share this page ✨</button
-							>
-							<button
-								type="button"
-								class="reader-action"
-								on:click={() => onPresenceVisibility(true)}>Hide live readers</button
-							>
 							<p>Country is approximate and may reflect a VPN.</p>
 						{:else}
 							<p>Live readers are unavailable on this page.</p>
@@ -896,7 +1036,7 @@
 											<li>
 												<span class="chat-reading-names">
 													{#if item.readers.length}
-														{#each item.readers as reader, index (reader.id)}
+														{#each item.readers.slice(0, 2) as reader, index (reader.id)}
 															{#if index > 0},
 															{/if}<a
 																href={resolve(/** @type {`/${string}`} */ (item.path || '/'))}
@@ -906,8 +1046,10 @@
 																on:click={(event) => followReader(event, reader.id, item.key)}
 																>{reader.nick}</a
 															>
-														{/each}{#if item.count > item.readers.length}, +{item.count -
-																item.readers.length} more{/if}
+														{/each}
+														{#if item.count > 2}<button type="button" on:click={toggleReaders}
+																>+{item.count - 2} more</button
+															>{/if}
 													{:else}
 														{item.count} {item.count === 1 ? 'reader' : 'readers'}
 													{/if}
@@ -933,7 +1075,6 @@
 						<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 						<div
 							class="chat-log"
-							class:show-timestamps={showTimestamps}
 							role="log"
 							aria-label="Recent chat messages"
 							aria-live="polite"
@@ -954,8 +1095,18 @@
 										class="chat-message"
 										title={showTimestamps ? undefined : formatTime(message.createdAt)}
 									>
+										{#if message.replyTo}
+											{@const parent = messages.find((item) => item.id === message.replyTo)}
+											<div class="reply-preview">
+												{parent
+													? '↳ ' + parent.nick + ' · ' + parent.text
+													: '↳ Message unavailable'}
+											</div>
+										{/if}
 										<time datetime={new Date(message.createdAt).toISOString()}
-											>{formatTime(message.createdAt)}</time
+											>{showTimestamps
+												? formatTime(message.createdAt)
+												: age(message.createdAt, now)}</time
 										>
 										<span class="chat-nick" class:owner={message.owner === true}
 											>{#if message.owner === true}<span class="visually-hidden"
@@ -963,6 +1114,31 @@
 												</span>{/if}&lt;{message.nick}&gt;</span
 										>
 										<span class="chat-text">{message.text}</span>
+										<button
+											type="button"
+											class="message-action"
+											disabled={!!pending}
+											on:click={() => {
+												replyTo = message.id;
+												composer?.focus();
+											}}>Reply</button
+										>
+										{#if ownerToken}
+											<button
+												type="button"
+												class="message-action"
+												disabled={!!pending}
+												on:click={() => moderate('delete', message)}>Delete</button
+											>
+											{#if !message.owner}
+												<button
+													type="button"
+													class="message-action"
+													disabled={!!pending}
+													on:click={() => moderate('mute', message)}>Mute 1h</button
+												>
+											{/if}
+										{/if}
 									</div>
 								{/each}
 							{/if}
@@ -1003,7 +1179,18 @@
 								>
 							{/if}
 						</div>
-						{#if !draft}
+						{#if replyTo}
+							<div class="reply-draft">
+								<span class="reply-preview"
+									>{replyParent
+										? 'Reply to ' + replyParent.nick + ' · ' + replyParent.text
+										: 'Message unavailable'}</span
+								>
+								<button type="button" disabled={!!pending} on:click={() => (replyTo = '')}
+									>Cancel reply</button
+								>
+							</div>
+						{:else if !draft}
 							<div class="quick-messages" role="group" aria-label="Quick messages">
 								{#each quickMessages as message (message.label)}
 									<button
@@ -1030,18 +1217,27 @@
 							{#if pending || draft.length >= 400}
 								<span
 									>{pending
-										? pending.text === null
-											? 'Verifying…'
-											: 'Sending…'
+										? pending.action
+											? 'Updating…'
+											: pending.text === null
+												? 'Verifying…'
+												: 'Sending…'
 										: `${draft.length}/500`}</span
 								>
 							{/if}
 							<button
 								type="submit"
-								disabled={status !== 'Connected' || !!pending || !nickDraft.trim() || !draft.trim()}
-								>send ↵</button
+								disabled={status !== 'Connected' ||
+									!!pending ||
+									!nickDraft.trim() ||
+									!draft.trim() ||
+									draft.includes('___')}>send ↵</button
 							>
 						</div>
+						{#if draft.includes('___')}<p class="chat-error" role="status">
+								Fill in the blanks before sending.
+							</p>{/if}
+						{#if notice}<span class="chat-notice-text" role="status">{notice}</span>{/if}
 						{#if error}<p class="chat-error" role="status">{error}</p>{/if}
 						{#if status === 'Offline'}<button
 								type="button"
@@ -1063,6 +1259,9 @@
 					bind:this={readerToggle}
 					on:click={toggleReaders}
 				>
+					{#if presence.ownerOnline}<span class="owner-online" title="Verified site owner"
+							>swyx online ·
+						</span>{/if}
 					<span class:reader-online={presence.connected} aria-hidden="true">●</span>
 					{showReaders ? '← back to chat' : readerStatus}{showReaders && unread
 						? ` · ${unreadLabel}`
@@ -1098,11 +1297,91 @@
 		border-radius: 999px;
 		background: color-mix(in srgb, var(--page-surface) 94%, transparent);
 		color: var(--page-text);
-		padding: 0.55rem 0.8rem;
+		display: flex;
 		box-shadow: 0 8px 24px rgb(15 23 42 / 0.13);
 		backdrop-filter: blur(10px);
 		font: 600 0.8rem/1.1 var(--font-body);
 		cursor: pointer;
+	}
+	.chat-launcher button {
+		padding: 0.5rem 0.85rem;
+		min-height: 44px;
+		color: inherit;
+		font: inherit;
+		border-radius: 999px;
+		cursor: pointer;
+	}
+	.chat-launcher button + button {
+		border-left: 1px solid var(--page-border);
+		border-radius: 0 999px 999px 0;
+	}
+	.chat-launcher button:hover {
+		text-decoration: underline;
+	}
+	.presence-bar,
+	.reply-draft {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		font-size: 0.75rem;
+		gap: 0.25rem;
+	}
+	.presence-bar {
+		background: #192f2a;
+		border-bottom: 1px solid #465a4a;
+	}
+	.presence-bar button {
+		padding: 0.5rem 0.7rem;
+	}
+	.presence-bar button,
+	.reply-draft button,
+	.message-action,
+	.chat-reading-names button {
+		cursor: pointer;
+		color: #c3eac3;
+		text-decoration: underline;
+		text-underline-offset: 0.18em;
+	}
+	.reader-toggle .owner-online {
+		color: #ffd166;
+	}
+	.reader-options {
+		margin: 0;
+		padding: 0;
+		border: 0;
+	}
+	.reader-options legend {
+		font-weight: bold;
+	}
+	.reader-options label {
+		display: flex;
+		gap: 0.5rem;
+		align-items: center;
+		min-height: 36px;
+		cursor: pointer;
+	}
+	.reader-options input {
+		accent-color: #ffd166;
+	}
+	.reader-options p {
+		margin: 0 0 0.25rem 1.4rem;
+	}
+	.reply-preview,
+	.chat-reading .chat-reading-names a {
+		display: inline-block;
+		vertical-align: bottom;
+		max-width: 100%;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.reply-preview {
+		display: block;
+		color: var(--chat-muted);
+		font-size: 0.78rem;
+	}
+	.reply-draft button {
+		flex: none;
 	}
 	.launcher-dot {
 		display: inline-block;
@@ -1351,23 +1630,15 @@
 		margin-bottom: 0.35rem;
 		overflow-wrap: anywhere;
 	}
-	.chat-message time {
-		position: absolute;
-		width: 1px;
-		height: 1px;
-		overflow: hidden;
-		clip-path: inset(50%);
+	.chat-message time,
+	.message-action {
 		color: var(--chat-muted);
 		font: 0.72rem/1.5 var(--font-mono);
 		white-space: nowrap;
+		margin-right: 0.2rem;
 	}
-	.show-timestamps .chat-message time {
-		position: static;
-		width: auto;
-		height: auto;
-		margin-right: 0.25rem;
-		overflow: visible;
-		clip-path: none;
+	.message-action {
+		padding: 0.2rem;
 	}
 	.chat-nick {
 		margin-right: 0.25rem;
@@ -1393,7 +1664,8 @@
 		padding: 0.45rem 0.8rem;
 		border-top: 1px solid #465a4a;
 	}
-	.chat-form :is(.nick-field, .quick-messages, .chat-error, .retry) {
+	.chat-form
+		:is(.nick-field, .quick-messages, .chat-error, .retry, .reply-draft, .chat-notice-text) {
 		grid-column: 1 / -1;
 	}
 	.nick-field {
@@ -1710,7 +1982,7 @@
 		outline: 2px solid #d9f8d7;
 		outline-offset: 2px;
 	}
-	.chat-launcher:focus-visible {
+	.chat-launcher button:focus-visible {
 		outline: 2px solid var(--page-accent);
 		outline-offset: 2px;
 	}

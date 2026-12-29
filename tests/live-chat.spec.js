@@ -54,6 +54,8 @@ test('quick prompts fill a blank, hide while composing, and never send automatic
 	await chat.getByRole('button', { name: "Use prompt: hey everyone, i'm from ___ 👋" }).click();
 	await expect(composer).toHaveValue("hey everyone, i'm from ___ 👋");
 	await expect(composer).toBeFocused();
+	await expect(chat.locator('button[type="submit"]')).toBeDisabled();
+	await expect(chat.getByText('Fill in the blanks before sending.')).toBeVisible();
 	await expect(prompts).toHaveCount(0);
 	await page.keyboard.type('Singapore');
 	await expect(composer).toHaveValue("hey everyone, i'm from Singapore 👋");
@@ -175,6 +177,7 @@ test('wide desktop chat leaves the expanded index and reading column clear', asy
 	await page.setViewportSize({ width: 1600, height: 900 });
 	await mockChat(context);
 	await page.goto(`${baseUrl}/learn-in-public`);
+	await page.getByRole('button', { name: 'Open swyx.irc chat', exact: true }).click();
 	const chat = page.getByRole('region', { name: 'swyx.irc', exact: true });
 	await expect(chat).toBeVisible();
 	const index = page.getByRole('navigation', { name: 'Explore writing' });
@@ -200,6 +203,7 @@ test('wide desktop chat can expand for a roomier conversation and remember that 
 	await page.setViewportSize({ width: 1600, height: 900 });
 	await mockChat(context);
 	await page.goto(`${baseUrl}/learn-in-public`);
+	await page.getByRole('button', { name: 'Open swyx.irc chat', exact: true }).click();
 	const chat = page.getByRole('region', { name: 'swyx.irc', exact: true });
 	await chat.getByRole('button', { name: 'Expand chat' }).click();
 	await expect.poll(async () => (await chat.boundingBox())?.width).toBe(540);
@@ -288,7 +292,7 @@ test('dragging and resizing persist across reloads and stay within the viewport'
 	expect(resized.height).toBeCloseTo(moved.height + 30, 0);
 	await expect(chat.getByLabel('Message', { exact: true })).toHaveValue('Draft stays in place');
 	await page.reload();
-	await page.getByRole('button', { name: 'Open swyx.irc chat', exact: true }).click();
+	await expect(chat).toBeVisible();
 	const restored = await chat.boundingBox();
 	if (!restored) throw new Error('Saved chat was not restored');
 	for (const key of /** @type {const} */ (['x', 'y', 'width', 'height'])) {
@@ -473,6 +477,7 @@ test('Escape closes only the focused control and ignores IME composition', async
 	await page.setViewportSize({ width: 1600, height: 900 });
 	await mockChat(context);
 	await page.goto(`${baseUrl}/learn-in-public`);
+	await page.getByRole('button', { name: 'Open swyx.irc chat', exact: true }).click();
 	const chat = page.getByRole('region', { name: 'swyx.irc', exact: true });
 	const indexToggle = page
 		.getByRole('navigation', { name: 'Explore writing' })
@@ -561,6 +566,7 @@ test('owner credentials stay out of saved nicknames and only verified messages a
 		});
 	});
 	await page.goto(`${baseUrl}/about`);
+	await page.getByRole('button', { name: 'Open swyx.irc chat', exact: true }).click();
 	const chat = page.getByRole('region', { name: 'swyx.irc', exact: true });
 	const nick = chat.getByLabel('Nickname (unverified)');
 	await expect
