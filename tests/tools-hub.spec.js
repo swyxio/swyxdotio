@@ -111,7 +111,9 @@ test('public calendar disclosures distinguish Tools login and preserve existing 
 	page
 }) => {
 	await page.goto('/tools');
-	const disclosure = page.locator('.calendar-disclosure');
+	const disclosure = page.locator('.calendar-disclosure').filter({
+		has: page.getByRole('link', { name: 'Calendar access and privacy' })
+	});
 	await expect(disclosure).toContainText('ordinary Tools sign-in does not grant calendar access');
 	await expect(disclosure).toContainText('new bookings are paused');
 	await expect(page.getByRole('navigation', { name: 'Your tools' }).getByRole('link')).toHaveCount(

@@ -28,6 +28,12 @@ export default [
 		rules: { 'no-undef': 'off' }
 	},
 	{
+		// Ambient function parameters describe signatures. They have no bodies
+		// in which to reference the names. App is SvelteKit's ambient namespace.
+		files: ['src/global.d.ts'],
+		rules: { 'no-unused-vars': ['error', { args: 'none', varsIgnorePattern: '^App$' }] }
+	},
+	{
 		files: ['**/*.svelte'],
 		languageOptions: { parserOptions: { parser: tsParser, svelteConfig } }
 	},

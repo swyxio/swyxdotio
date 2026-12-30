@@ -1,4 +1,5 @@
 <script>
+	import { resolve } from '$app/paths';
 	import { onMount } from 'svelte';
 	import ToolsCabinet from '$lib/ToolsCabinet.svelte';
 	import ToolsUsageReceipt from '$lib/ToolsUsageReceipt.svelte';
@@ -31,7 +32,9 @@
 	onMount(() => {
 		try {
 			localStorage.setItem('swyx-tools:account', data.user?.id ?? 'guest');
-		} catch {}
+		} catch {
+			// A blocked storage write must not block account navigation.
+		}
 		const abort = new AbortController();
 		if (data.user) {
 			void fetch('/tools/api/ai/usage', {
@@ -58,7 +61,9 @@
 			if (!response.ok) throw new Error('Could not sign out. Please try again.');
 			try {
 				localStorage.setItem('swyx-tools:account', 'guest');
-			} catch {}
+			} catch {
+				// A blocked storage write must not block account navigation.
+			}
 			location.assign('/tools');
 		} catch (failure) {
 			error = failure instanceof Error ? failure.message : 'Could not sign out.';
@@ -137,7 +142,9 @@
 				get to work.
 			</p>
 			{#if data.user && data.next !== '/tools'}
-				<a class="continue" href={data.next}>Continue to your tool →</a>
+				<a class="continue" href={resolve(/** @type {import('$app/types').Pathname} */ (data.next))}
+					>Continue to your tool →</a
+				>
 			{/if}
 		</div>
 		<ToolsUsageReceipt
@@ -152,7 +159,7 @@
 			{#if data.googleConfigured}
 				<a
 					class="google-signin"
-					href="/tools/auth/google?next={encodeURIComponent(data.next)}"
+					href={resolve(`/tools/auth/google?next=${encodeURIComponent(data.next)}`)}
 					data-sveltekit-reload
 				>
 					<svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true"
@@ -178,8 +185,8 @@
 			<div class="signin-copy">
 				<p>Sign in to save and sync your drawings. Everyone gets a separate workspace.</p>
 				<p class="privacy">
-					Basic profile and email only. No access to Gmail or Drive. <a href="/tools/privacy"
-						>Privacy</a
+					Basic profile and email only. No access to Gmail or Drive. <a
+						href={resolve('/tools/privacy')}>Privacy</a
 					>
 				</p>
 			</div>
@@ -190,11 +197,12 @@
 		The separately hosted <a href="https://cal.swyx.io/about">Cal</a> scheduler uses this Google
 		app’s consent configuration. Its invited team connects Google calendars in a separate flow;
 		ordinary Tools sign-in does not grant calendar access. Scheduler setup is in progress and new
-		bookings are paused. <a href="/tools/privacy#swyxcal">Calendar access and privacy →</a>
+		bookings are paused.
+		<a href={resolve('/tools/privacy#swyxcal')}>Calendar access and privacy →</a>
 	</p>
 	<p class="calendar-disclosure">
 		Swyx Tools Desktop supports authorized YouTube publishing workflows. A channel operator connects
-		each channel from the desktop tool. <a href="/tools/privacy#youtube"
+		each channel from the desktop tool. <a href={resolve('/tools/privacy#youtube')}
 			>YouTube access and privacy →</a
 		>
 	</p>
@@ -211,7 +219,7 @@
 				site-wide guard. Daily limits reset at midnight UTC. Reservations are conservative estimates,
 				not provider invoices.
 			</p>
-			<p><a href="/tools/privacy">Privacy and full details →</a></p>
+			<p><a href={resolve('/tools/privacy')}>Privacy and full details →</a></p>
 		</details>{/if}
 </section>
 
