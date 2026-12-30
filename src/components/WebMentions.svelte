@@ -344,7 +344,6 @@
 	#WebMentions {
 		margin: 0 auto;
 		font-style: italic;
-		min-width: 300px;
 	}
 	#WebMentions ul {
 		margin-left: 0;
