@@ -49,3 +49,8 @@ test('edge cache lookups preserve versioning without expired migration cleanup',
 	assert.match(source, /await cache\.match\(cacheRequest\)/);
 	assert.doesNotMatch(source, /cache\.delete\(/);
 });
+test('newsletter form uses standard new-tab submission instead of a named popup handler', async () => {
+	const source = await readFile(new URL('src/components/Newsletter.svelte', root), 'utf8');
+	assert.match(source, /target="_blank"/);
+	assert.doesNotMatch(source, /window\.open|popupwindow/);
+});

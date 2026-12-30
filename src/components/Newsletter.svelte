@@ -24,8 +24,8 @@
 		class="flex max-w-lg flex-wrap gap-2"
 		action="https://buttondown.email/api/emails/embed-subscribe/swyx"
 		method="post"
-		target="popupwindow"
-		on:submit={() => window.open('https://buttondown.email/swyx', 'popupwindow')}
+		target="_blank"
+		rel="noopener"
 	>
 		<label class:sr-only={!embedded} for="bd-email">
 			{embedded ? 'Email address' : 'Email for newsletter'}
