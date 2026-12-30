@@ -22,7 +22,9 @@ export function probeTimings(headers) {
 	const state = headers.get('x-search-index');
 	if (['built', 'restored', 'reused', 'unused'].includes(state)) values.index_state = state;
 	for (const part of (headers.get('server-timing') ?? '').split(',')) {
-		const match = /^(catalog|search|index);dur=(\d+(?:\.\d+)?)$/.exec(part.trim());
+		const match = /^(catalog|search|index|worker|generation);dur=(\d+(?:\.\d+)?)$/.exec(
+			part.trim()
+		);
 		if (match && Number(match[2]) <= 60000) values[match[1] + '_ms'] = Number(match[2]);
 	}
 	return values;

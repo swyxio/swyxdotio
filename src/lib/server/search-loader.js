@@ -17,9 +17,25 @@ import {
 	publishedSearchIndex,
 	projectSearchCatalog,
 	searchCatalog,
-	parseSearchRedirects
+	parseSearchRedirects,
+	resolveSearchRedirect
 } from './site-search.js';
 const redirects = parseSearchRedirects(redirectSource);
+// Only literal local redirects to an existing public article can be aliases.
+// Never treat wildcard rules, external URLs or filtered destinations as titles.
+/** @type {Map<string,string>} */
+const aliases = new Map();
+for (const [from] of redirects) {
+	if (!/^\/[a-z0-9_/-]+$/i.test(from)) continue;
+	const to = resolveSearchRedirect(from, redirects);
+	if (/^\/[a-z0-9_-]+$/.test(to)) aliases.set(from.slice(1).replace(/\/$/, '').toLowerCase(), to);
+}
+/** @param {import('../site-search.js').SearchResult} record */
+export function articleAliases(record) {
+	if (record.type !== 'article') return;
+	const names = [...aliases].filter(([, url]) => url === record.url).map(([name]) => name);
+	return names.length ? names : undefined;
+}
 /** @typedef {ReturnType<typeof cachedSearchIndex>} Catalog */
 /** @type {{generation:string, until:number, value:Promise<Catalog>, verified:boolean}|undefined} */
 let current;
@@ -127,6 +143,20 @@ export async function loadSearchCatalog(
 	}
 	return catalog;
 }
+// The marker and manifest can reach a colo in either order. Only expose the
+// generation if the exact catalog returned for this request was verified.
+/** @param {typeof globalThis.fetch} fetch @param {App.Platform | undefined} platform
+ * @param {string} [generation] */
+export async function loadSearchTitles(fetch, platform, generation) {
+	const catalog = await loadSearchCatalog(fetch, platform, { text: '', excluded: [] }, generation);
+	const entry = current;
+	if (
+		generation &&
+		(!entry?.verified || entry.generation !== generation || (await entry.value) !== catalog)
+	)
+		return;
+	return catalog.records;
+}
 /** @param {typeof globalThis.fetch} fetch @param {App.Platform | undefined} platform
  * @param {ReturnType<import('./site-search.js').parseSearchParams>} params @param {string} [generation] */
 export async function loadSiteSearch(fetch, platform, params, generation) {
@@ -146,6 +176,9 @@ export async function loadSiteSearch(fetch, platform, params, generation) {
 		async (page, complete) => {
 			// Start only after a result-cache miss. Never send the query or run AI speculatively.
 			const catalog = await loadSearchCatalog(fetch, platform, page.terms, generation);
+			const alias = aliases.get(
+				page.terms.text.toLowerCase().replace(/^\//, '').replace(/\/$/, '').replaceAll(' ', '-')
+			);
 			source = catalog.projection ? 'projection' : 'content';
 			indexed = performance.now();
 			// Let vector I/O run while the first lexical query builds the lazy index.
@@ -159,7 +192,7 @@ export async function loadSiteSearch(fetch, platform, params, generation) {
 			}
 			// Public canonical searches rank once. The cache returns just the requested slice.
 			const range = complete ? { ...page, limit: catalog.records.length } : page;
-			const results = searchCatalog(catalog, range, await semantic);
+			const results = searchCatalog(catalog, range, await semantic, alias);
 			if (!dev && page.terms.text) scheduleEmbeddingWarmup(catalog, platform);
 			return results;
 		},

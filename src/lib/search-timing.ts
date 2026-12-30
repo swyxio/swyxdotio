@@ -9,6 +9,44 @@ export function startResultsTimer() {
 	resultsStart = performance.now();
 }
 
+// Match this fetch only. Connection and TLS are subsets of pre-request time.
+// A missing Resource Timing entry (e.g. a full buffer) is not a zero.
+export function networkPhases(
+	entry: PerformanceResourceTiming | undefined,
+	dispatched: number,
+	headers: number
+) {
+	if (
+		!entry ||
+		entry.initiatorType !== 'fetch' ||
+		entry.startTime < dispatched ||
+		entry.requestStart <= 0 ||
+		entry.responseStart < entry.requestStart
+	)
+		return {};
+	const {
+		startTime,
+		requestStart,
+		responseStart,
+		domainLookupEnd,
+		domainLookupStart,
+		connectEnd,
+		connectStart,
+		secureConnectionStart
+	} = entry;
+	const server = (name: string) => entry.serverTiming?.find((s) => s.name === name)?.duration;
+	return {
+		pre_request_ms: requestStart - startTime,
+		dns_ms: domainLookupEnd - domainLookupStart,
+		connect_ms: connectEnd - connectStart,
+		tls_ms: secureConnectionStart > 0 ? connectEnd - secureConnectionStart : undefined,
+		request_wait_ms: responseStart - requestStart,
+		headers_delay_ms: Math.max(0, headers - responseStart),
+		worker_ms: server('worker'),
+		generation_ms: server('generation')
+	};
+}
+
 export function measureSearch(
 	query: Filters & { q: string },
 	surface: 'dialog' | 'results' = 'dialog',
@@ -21,6 +59,7 @@ export function measureSearch(
 	let dispatched: number | undefined;
 	let headers: number | undefined;
 	let received: number | undefined;
+	let network = {};
 
 	return {
 		opened(ms?: number) {
@@ -32,8 +71,11 @@ export function measureSearch(
 		headers() {
 			headers = performance.now();
 		},
-		downloaded() {
+		downloaded(response: Response) {
 			received = performance.now();
+			if (dispatched === undefined || headers === undefined || !response.url) return;
+			const entry = performance.getEntriesByName(response.url, 'resource').at(-1);
+			network = networkPhases(entry as PerformanceResourceTiming | undefined, dispatched, headers);
 		},
 		visible() {
 			first ??= performance.now() - start;
@@ -56,6 +98,7 @@ export function measureSearch(
 			const completed = performance.now();
 			const duration = completed - start;
 			const phases = {
+				...network,
 				open_ms: opened,
 				dispatch_ms: dispatched !== undefined ? dispatched - start : undefined,
 				ttfb_ms:

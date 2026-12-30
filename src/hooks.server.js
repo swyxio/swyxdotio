@@ -66,6 +66,9 @@ export async function handle({ event, resolve }) {
 	// `caches.default` is Cloudflare-specific; undefined in dev / non-CF runtimes.
 	const cache = /** @type {any} */ (globalThis.caches)?.default;
 	const cacheUrl = new URL(event.request.url);
+	const traceSearch = cacheUrl.pathname === '/api/search' && event.request.method === 'GET';
+	const started = traceSearch ? performance.now() : 0;
+	let generationMs;
 	const privateTools = cacheUrl.pathname === '/tools' || cacheUrl.pathname.startsWith('/tools/');
 	const cacheable = !dev && !privateTools && event.request.method === 'GET' && !!cache;
 	const preservePublicCache =
@@ -87,6 +90,7 @@ export async function handle({ event, resolve }) {
 	if (cacheable) {
 		const version = event.platform?.env?.CF_VERSION_METADATA?.id ?? 'local';
 		const published = await readContentCacheGeneration(event.platform?.env?.CONTENT_MANIFEST);
+		if (traceSearch) generationMs = Math.round(performance.now() - started);
 		const generation = published ?? 'initial';
 		if (published && event.locals) event.locals.searchGeneration = published;
 		cacheUrl.searchParams.set('__swyxCache', `${version}:${generation}`);
@@ -105,6 +109,14 @@ export async function handle({ event, resolve }) {
 	}
 
 	const response = await resolve(event);
+	// Worker clocks advance around I/O. These overlapping spans explain waits,
+	// not billed CPU. Never store per-request timings on an edge-cached response.
+	if (traceSearch && generationMs !== undefined) {
+		response.headers.append(
+			'Server-Timing',
+			'generation;dur=' + generationMs + ', worker;dur=' + Math.round(performance.now() - started)
+		);
+	}
 	if (privateTools) {
 		response.headers.set('Cache-Control', 'private, no-store');
 		response.headers.set('Referrer-Policy', 'no-referrer');
