@@ -3,6 +3,7 @@ import test from 'node:test';
 import { create, insert, search } from '@orama/orama';
 import {
 	createSearchIndex,
+	searchCatalog,
 	projectSearchCatalog,
 	parseSearchParams
 } from '../src/lib/server/site-search.js';
@@ -495,4 +496,22 @@ test('first byte spans exclude prior fetches and only pass bounded timings', asy
 		probeTimings(new Headers({ 'Server-Timing': 'generation;dur=0, worker;dur=120' })),
 		{ generation_ms: 0, worker_ms: 120 }
 	);
+});
+
+test('a redirect promotes its article without changing other matches or overriding filters', () => {
+	const items = [
+		{ slug: 'learn-in-public', title: 'Learn in Public', content: 'One essay.' },
+		{ slug: 'lipstick', title: 'Lipstick', content: 'Two.' }
+	];
+	const c = createSearchIndex(projectSearchCatalog(items), items);
+	const find = (q, alias) => searchCatalog(c, parse({ q }), null, alias).results.map((r) => r.url);
+	assert.deepEqual(find('lip', '/learn-in-public'), ['/learn-in-public', '/lipstick']);
+	for (const q of [
+		'lip -type:article',
+		'lip type:talk',
+		'lip tag:unrelated',
+		'"lip"',
+		'lip -public'
+	])
+		assert.deepEqual(find(q, '/learn-in-public'), find(q), q);
 });

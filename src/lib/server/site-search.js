@@ -359,7 +359,8 @@ export function parseSearchParams(params) {
 export function searchCatalog(
 	catalog,
 	params,
-	semantic = /** @type {{id:string,score:number}[]|null} */ (null)
+	semantic = /** @type {{id:string,score:number}[]|null} */ (null),
+	alias = ''
 ) {
 	const { source, categories, scope, page, limit } = params;
 	const { terms: query, ...publicParams } = params;
@@ -411,6 +412,16 @@ export function searchCatalog(
 			ranked.set(record.id, { passage, score: semantic ? fused.get(record.id) || 0 : hit.score });
 		}
 	}
+	// Add the exact destination without rewriting the original query. Subject it
+	// to the same document constraints, facet counts and sort as every other hit.
+	const destination =
+		alias && !query.phrases.length && !query.excluded.length
+			? catalog.records.find((r) => r.type === 'article' && r.url === alias && selected(r))
+			: undefined;
+	if (destination && !ranked.has(destination.id)) {
+		const passage = catalog.byRecord.get(destination)?.[0];
+		if (passage) ranked.set(destination.id, { passage, score: 0 });
+	}
 	const years = [...new Set(catalog.records.map((r) => r.year).filter(Boolean))].sort().reverse();
 	const { results: matches, counts } = applyFilters(
 		needle
@@ -422,7 +433,7 @@ export function searchCatalog(
 
 	/** @param {SearchResult} r */
 	const rank = (r) => {
-		if (exactDestination(r, needle)) return r.url.startsWith('/') ? -1 : 0;
+		if (r === destination || exactDestination(r, needle)) return r.url.startsWith('/') ? -1 : 0;
 		const title = normalizeSearch(r.title);
 		if (release.length) return 1 + releaseRank(r.url, title, release);
 		if (title.startsWith(needle)) return 1;
@@ -461,6 +472,7 @@ export function searchCatalog(
 			const url =
 				passage.anchor &&
 				record.url.startsWith('/') &&
+				record !== destination &&
 				!exactDestination(record, needle) &&
 				(!release.length || rank(record) > 2)
 					? record.url.split('#')[0] + '#' + passage.anchor

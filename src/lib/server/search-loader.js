@@ -23,6 +23,7 @@ import {
 const redirects = parseSearchRedirects(redirectSource);
 // Only literal local redirects to an existing public article can be aliases.
 // Never treat wildcard rules, external URLs or filtered destinations as titles.
+/** @type {Map<string,string>} */
 const aliases = new Map();
 for (const [from] of redirects) {
 	if (!/^\/[a-z0-9_/-]+$/i.test(from)) continue;
@@ -142,6 +143,20 @@ export async function loadSearchCatalog(
 	}
 	return catalog;
 }
+// The marker and manifest can reach a colo in either order. Only expose the
+// generation if the exact catalog returned for this request was verified.
+/** @param {typeof globalThis.fetch} fetch @param {App.Platform | undefined} platform
+ * @param {string} [generation] */
+export async function loadSearchTitles(fetch, platform, generation) {
+	const catalog = await loadSearchCatalog(fetch, platform, { text: '', excluded: [] }, generation);
+	const entry = current;
+	if (
+		generation &&
+		(!entry?.verified || entry.generation !== generation || (await entry.value) !== catalog)
+	)
+		return;
+	return catalog.records;
+}
 /** @param {typeof globalThis.fetch} fetch @param {App.Platform | undefined} platform
  * @param {ReturnType<import('./site-search.js').parseSearchParams>} params @param {string} [generation] */
 export async function loadSiteSearch(fetch, platform, params, generation) {
@@ -164,15 +179,6 @@ export async function loadSiteSearch(fetch, platform, params, generation) {
 			const alias = aliases.get(
 				page.terms.text.toLowerCase().replace(/^\//, '').replace(/\/$/, '').replaceAll(' ', '-')
 			);
-			if (
-				alias &&
-				!page.terms.phrases.length &&
-				!page.terms.excluded.length &&
-				(page.type === 'article' || page.type === 'all') &&
-				catalog.records.some((r) => r.type === 'article' && r.url === alias)
-			) {
-				page = { ...page, terms: { ...page.terms, text: alias.slice(1).replaceAll('-', ' ') } };
-			}
 			source = catalog.projection ? 'projection' : 'content';
 			indexed = performance.now();
 			// Let vector I/O run while the first lexical query builds the lazy index.
@@ -186,7 +192,7 @@ export async function loadSiteSearch(fetch, platform, params, generation) {
 			}
 			// Public canonical searches rank once. The cache returns just the requested slice.
 			const range = complete ? { ...page, limit: catalog.records.length } : page;
-			const results = searchCatalog(catalog, range, await semantic);
+			const results = searchCatalog(catalog, range, await semantic, alias);
 			if (!dev && page.terms.text) scheduleEmbeddingWarmup(catalog, platform);
 			return results;
 		},

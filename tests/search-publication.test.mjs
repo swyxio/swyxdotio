@@ -13,7 +13,7 @@ test('publication skips Markdown, reuses immutable vectors and falls back across
 	t.after(() => vite.close());
 	const load = (name) => vite.ssrLoadModule('/src/lib/' + name + '.js');
 	const { publishSearchIndex, projectionKey } = await load('server/search-publish');
-	const { loadSearchCatalog } = await load('server/search-loader');
+	const { loadSearchCatalog, loadSearchTitles } = await load('server/search-loader');
 	const { readProjection } = await load('server/search-snapshot');
 	const { encodeContentManifest, CONTENT_MANIFEST_KEY } = await load('content-manifest');
 	const {
@@ -61,10 +61,19 @@ test('publication skips Markdown, reuses immutable vectors and falls back across
 	t.mock.method(Date, 'now', () => now);
 	const generation = () => new Date(now).toISOString();
 	const lookup = () => loadSearchCatalog(fetch, platform, query.terms, generation());
+	// The marker changed but the old Markdown manifest is still here.
+	values.set(
+		CONTENT_MANIFEST_KEY,
+		encodeContentManifest(posts, new Date(now - 1000).toISOString())
+	);
+	assert.equal(await loadSearchTitles(fetch, platform, generation()), undefined);
+	values.delete(CONTENT_MANIFEST_KEY);
+	reads.length = 0;
 	const initial = await publishSearchIndex(posts, store, generation());
 	assert.equal(initial.packed, false);
 	assert.doesNotMatch([...values.values()].join(''), /SECRET/);
 	const old = await lookup();
+	assert.equal(await loadSearchTitles(fetch, platform, generation()), old.records);
 	// Generate distinguishable vectors so a row moving to another ID is observable.
 	const v = (axis) => Array.from({ length: 384 }, (_, i) => (i === axis ? -127 : 0));
 	const entries = new Map(

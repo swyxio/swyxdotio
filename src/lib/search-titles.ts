@@ -49,7 +49,8 @@ export function loadTitles(generation = ''): Promise<SearchTitle[]> {
 			if (!Array.isArray(items)) throw new Error('Invalid titles');
 			if (pending !== request) return ready;
 			for (const item of items) indexTitle(item);
-			saveArticles(items, response.headers.get('X-Search-Generation') ?? '');
+			const published = response.headers.get('X-Search-Generation');
+			if (published) saveArticles(items, published);
 			ready = items;
 			return items;
 		})
