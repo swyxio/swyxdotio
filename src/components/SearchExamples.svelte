@@ -46,7 +46,6 @@
 		border-radius: 5px;
 		background: transparent;
 		color: var(--page-accent);
-		min-height: 32px;
 		padding: 4px 7px;
 	}
 	button:hover,

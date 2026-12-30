@@ -2,7 +2,7 @@
 	import { SvelteMap } from 'svelte/reactivity';
 	import { measureSearch, countLookup } from '$lib/search-timing';
 	import { onMount, tick } from 'svelte';
-	import { goto } from '$app/navigation';
+	import { goto, afterNavigate } from '$app/navigation';
 	import { SEARCH_TYPES, COMMON_DESTINATIONS, commonMatches } from '$lib/site-search.js';
 	import type { SearchResult } from '$lib/site-search.js';
 	import SearchExamples from './SearchExamples.svelte';
@@ -160,7 +160,6 @@
 				document.getElementById(`site-search-option-${selected}`)?.click();
 				return;
 			}
-			dialog.close();
 			await goto(url);
 		}
 	}
@@ -175,6 +174,11 @@
 		)
 			dialog.close();
 	}
+	// Let the router commit the new results before removing the active link
+	// and restoring focus. Closing during link dispatch can crash Chromium.
+	afterNavigate(({ from }) => {
+		if (from && dialog?.open) dialog.close();
+	});
 	onMount(() => {
 		void loadTitles(generation).then((items) => {
 			titles = items;
@@ -281,7 +285,7 @@
 	</div>
 	<div class="search-bottom">
 		<span class="keyboard-help">↑ ↓ to browse · Enter to open · Esc to close</span>
-		{#if !parsed.error}<a class="all-results" href={url} on:click={() => dialog.close()}
+		{#if !parsed.error}<a class="all-results" href={url}
 				>All results <span aria-hidden="true">→</span></a
 			>{/if}
 	</div>

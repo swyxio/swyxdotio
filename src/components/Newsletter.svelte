@@ -22,10 +22,8 @@
 	{/if}
 	<form
 		class="flex max-w-lg flex-wrap gap-2"
-		action="https://buttondown.email/api/emails/embed-subscribe/swyx"
+		action="https://buttondown.com/api/emails/embed-subscribe/swyx"
 		method="post"
-		target="popupwindow"
-		on:submit={() => window.open('https://buttondown.email/swyx', 'popupwindow')}
 	>
 		<label class:sr-only={!embedded} for="bd-email">
 			{embedded ? 'Email address' : 'Email for newsletter'}

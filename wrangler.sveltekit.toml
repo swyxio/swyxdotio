@@ -1,0 +1,5 @@
+# Build destination for adapter-cloudflare only. Use wrangler.toml to run or deploy.
+main = ".svelte-kit/cloudflare/_worker.js"
+[assets]
+binding = "ASSETS"
+directory = ".svelte-kit/cloudflare"
