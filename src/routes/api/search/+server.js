@@ -19,15 +19,21 @@ export async function GET({ url, fetch, platform, locals }) {
 			);
 		}
 		// Source counts are shared with the archive; larger year/topic vocabularies stay in the full view.
-		return json(suggestions, {
+		const serializing = performance.now();
+		const response = json(suggestions, {
 			headers: {
 				'Cache-Control': 'no-store',
 				'X-Search-Cache': result.timing.cache,
 				'X-Search-Index': result.timing.indexState,
 				'X-Search-Source': result.timing.source,
-				'Server-Timing': `catalog;dur=${result.timing.loadMs}, search;dur=${result.timing.searchMs}, index;dur=${result.timing.indexMs}`
+				'Server-Timing': `lookup;dur=${result.timing.lookupMs}, catalog;dur=${result.timing.loadMs}, search;dur=${result.timing.searchMs}, index;dur=${result.timing.indexMs}`
 			}
 		});
+		response.headers.append(
+			'Server-Timing',
+			`serialize;dur=${(performance.now() - serializing).toFixed(2)}`
+		);
+		return response;
 	} catch {
 		return json(
 			{ error: 'Search is temporarily unavailable' },

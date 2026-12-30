@@ -17,7 +17,10 @@ import {
 	checkResults,
 	probes,
 	probeOrder,
-	probeTimings
+	probeTimings,
+	releaseSummary,
+	releaseOptions,
+	addResidual
 } from '../scripts/search-monitor.mjs';
 const parse = (query) => parseSearchParams(new URLSearchParams(query));
 
@@ -514,4 +517,50 @@ test('a redirect promotes its article without changing other matches or overridi
 		'lip -public'
 	])
 		assert.deepEqual(find(q, '/learn-in-public'), find(q), q);
+});
+
+test('release reports compare matching queries, positions, surfaces and cache states only', () => {
+	const cold = {
+		name: 'a',
+		position: 1,
+		round: 0,
+		ms: 900,
+		status: 'ok',
+		cache: 'miss',
+		index_state: 'restored'
+	};
+	const warm = { ...cold, round: 1, index_state: 'reused', ms: 80 };
+	const rows = [cold, warm];
+	const report = { ...releaseSummary(rows), rows };
+	const comparison = releaseSummary([{ ...cold, ms: 950 }, warm], report);
+	assert.equal(comparison.comparable, true);
+	assert.equal(Object.values(comparison.changes)[0].p50_ms, 50);
+	assert.equal(releaseSummary([warm, warm], report).comparable, false);
+	assert.equal(releaseSummary([warm, cold], report).comparable, false);
+	assert.equal(releaseSummary([cold, { ...warm, cache: 'hit' }], report).comparable, false);
+	assert.equal(releaseSummary([{ ...cold, status: 'error' }, warm], report).comparable, false);
+	assert.equal(releaseSummary([{ ...cold, name: 'b' }, warm], report).comparable, false);
+	assert.throws(() => releaseOptions(['--compare']));
+	assert.throws(() => releaseOptions(['--release', '--posthog']));
+	assert.equal(releaseOptions([]).release, false);
+});
+
+test('nested Worker and lookup phases preserve observed zero and omit unknown timing keys', () => {
+	const headers = new Headers({
+		'Server-Timing':
+			'generation;dur=0, worker;dur=450.13, lookup;dur=30.5, serialize;dur=2, query;dur=77'
+	});
+	const row = { ttfb_ms: 1150, ...probeTimings(headers) };
+	addResidual(row);
+	assert.deepEqual(row, {
+		ttfb_ms: 1150,
+		worker_ms: 450.13,
+		generation_ms: 0,
+		lookup_ms: 30.5,
+		serialize_ms: 2,
+		unattributed_ms: 700
+	});
+	const absent = { ttfb_ms: 18 };
+	addResidual(absent);
+	assert.deepEqual(absent, { ttfb_ms: 18 });
 });
