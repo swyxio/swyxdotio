@@ -483,6 +483,8 @@ test('a delayed full search keeps keyboard selection and the article link', asyn
 });
 
 test('a title lookup failure leaves full-text search available', async ({ page }) => {
+	// The initial page can finish its idle fetch before the failure is installed.
+	await page.addInitScript(() => localStorage.removeItem('swyx:article-titles:v1'));
 	await page.route('**/api/search/titles', (route) => route.abort());
 	await page.reload();
 	await expect(page.locator('#notebook-search input[type=hidden][name=q]')).toBeAttached();

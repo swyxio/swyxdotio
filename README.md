@@ -521,9 +521,10 @@ After deployment:
   idle. Opening search also starts this request if needed. The complete title list stays
   in memory for one minute. Return visits can immediately match local articles from
   `swyx:article-titles:v1` while refreshing. Only public slugs, titles, dates, tags and
-  literal local redirect aliases are saved. The cache lasts up to one hour if the page
-  confirms the same publication, or one minute without a generation. A mismatch discards
-  saved matches. Body matches and excerpts still come from the Worker.
+  literal local redirect aliases are saved, and only from a versioned response. The cache
+  lasts up to one hour if the page confirms the same publication. Pages without a generation
+  may reuse those saved articles for one minute. A mismatch discards saved matches.
+  Body matches and excerpts still come from the Worker.
   The results page accepts `sort=newest` or `sort=oldest` and sorts the entire matching
   set before pagination. Undated pages follow dated items in either direction.
 - `site_search_lookup` counts a result opened in the dialog or a first page of search
