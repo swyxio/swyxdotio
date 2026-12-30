@@ -3,6 +3,21 @@ import http from 'node:http';
 
 const articleUrl = 'http://127.0.0.1:4173/america250';
 
+test('webmentions fit the article column on narrow phones', async ({ page }) => {
+	await page.setViewportSize({ width: 320, height: 760 });
+	await page.goto(new URL('/pypi-403', articleUrl).href);
+	const mentions = page.locator('#WebMentions');
+	await expect(mentions).toBeVisible();
+	const widths = await mentions.evaluate((element) => ({
+		mentions: element.scrollWidth,
+		column: element.parentElement?.clientWidth,
+		document: document.documentElement.scrollWidth,
+		viewport: document.documentElement.clientWidth
+	}));
+	expect(widths.document).toBe(widths.viewport);
+	expect(widths.mentions).toBe(widths.column);
+});
+
 test('the phone contents row is in place before the article HTML finishes streaming', async ({
 	page
 }) => {
