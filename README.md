@@ -475,7 +475,7 @@ After deployment:
 ## Commands
 
 - `npm run search:snapshot` loads public writing and recordings into the ignored
-  `test-results/search-catalog.json` and prints its SHA-256. It uses the normal content loader.
+  `.search/search-catalog.json` and prints its SHA-256. It uses the normal content loader.
 - `npm run search:eval` replays the retrieval questions against that snapshot offline, with no
   model or Worker calls. Notebook search CI caches the snapshot per revision. To rerun the
   same input locally, keep that file and run only the evaluation command. Run the snapshot

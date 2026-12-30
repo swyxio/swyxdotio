@@ -5,7 +5,7 @@
 	"scripts": {
 		"dev": "vite dev",
 		"search:snapshot": "svelte-kit sync && node scripts/search-catalog.mjs",
-		"search:eval": "SEARCH_EVAL_ITEMS=test-results/search-catalog.json node --test tests/search-retrieval.test.mjs",
+		"search:eval": "SEARCH_EVAL_ITEMS=.search/search-catalog.json node --test tests/search-retrieval.test.mjs",
 		"search:dialog": "node scripts/search-dialog-bench.mjs",
 		"search:monitor": "node scripts/search-monitor.mjs",
 		"search:bench": "node scripts/search-benchmark.mjs",

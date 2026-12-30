@@ -49,3 +49,10 @@ test('edge cache lookups preserve versioning without expired migration cleanup',
 	assert.match(source, /await cache\.match\(cacheRequest\)/);
 	assert.doesNotMatch(source, /cache\.delete\(/);
 });
+test('offline search snapshots live outside Playwright test-results cleanup', async () => {
+	const catalog = await readFile(new URL('scripts/search-catalog.mjs', root), 'utf8');
+	const pkg = JSON.parse(await readFile(new URL('package.json', root), 'utf8'));
+	assert.doesNotMatch(catalog, /test-results/);
+	assert.match(catalog, /\.search\/search-catalog\.json/);
+	assert.match(pkg.scripts['search:eval'], /\.search\/search-catalog\.json/);
+});
