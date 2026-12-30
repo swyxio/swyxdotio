@@ -39,6 +39,9 @@ test('webmentions wait until the discussion is near the viewport', async () => {
 	assert.match(source, /observer\.observe\(mentionsElement\)/);
 	assert.match(source, /rootMargin: '400px 0px'/);
 	assert.match(source, /loading="lazy"[\s\S]*?decoding="async"/);
+	assert.doesNotMatch(source, /min-width:\s*300px/);
+	assert.match(source, /min-width:\s*0/);
+	assert.match(source, /max-width:\s*100%/);
 });
 
 test('edge cache lookups preserve versioning without expired migration cleanup', async () => {
