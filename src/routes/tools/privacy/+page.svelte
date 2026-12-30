@@ -1,4 +1,5 @@
 <script>
+	import { resolve } from '$app/paths';
 	import { TOOLS_AI_POLICY } from '$lib/tools-ai-policy.js';
 </script>
 
@@ -6,7 +7,7 @@
 	><title>Tools privacy · swyx.io</title><meta name="robots" content="noindex" /></svelte:head
 >
 <article class="site-shell py-8" style="max-width:44rem">
-	<p><a href="/tools">← Your tools</a></p>
+	<p><a href={resolve('/tools')}>← Your tools</a></p>
 	<h1>Tools privacy</h1>
 	<p>
 		Ordinary Tools/Draw Google sign-in identifies your workspace using your Google account ID. We
@@ -39,10 +40,11 @@
 		drawing contents. Browser records are best-effort and may be missing when offline or blocked.
 	</p>
 	<p>
-		You can review your own records in <a href="/tools/logs">Tool logs</a>. The site owner, swyx,
-		can review everyone’s activity metadata, including the Google account name and email associated
-		with it. Other users cannot view your logs. Activity records and inactive account-directory
-		entries expire after 30 days; this dashboard does not collect usage from external apps.
+		You can review your own records in <a href={resolve('/tools/logs')}>Tool logs</a>. The site
+		owner, swyx, can review everyone’s activity metadata, including the Google account name and
+		email associated with it. Other users cannot view your logs. Activity records and inactive
+		account-directory entries expire after 30 days; this dashboard does not collect usage from
+		external apps.
 	</p>
 	<p>
 		Non-owner accounts are limited to {TOOLS_AI_POLICY.assistantTurnsPerHour} assistant model turns and
@@ -77,7 +79,7 @@
 	</p>
 	<p>
 		Use Draw’s page menu to delete a drawing. For account-data questions or deletion requests, <a
-			href="/about">contact swyx</a
+			href={resolve('/about')}>contact swyx</a
 		>.
 	</p>
 	<section id="swyxcal" aria-labelledby="swyxcal-heading">
@@ -145,7 +147,7 @@
 			>. You can also remove the local profile from your computer. Google handles the data sent to
 			YouTube under its <a href="https://policies.google.com/privacy">Privacy Policy</a>. Use of the
 			API is subject to the <a href="https://www.youtube.com/t/terms">YouTube Terms of Service</a>.
-			For questions or deletion requests, <a href="/about">contact swyx</a>.
+			For questions or deletion requests, <a href={resolve('/about')}>contact swyx</a>.
 		</p>
 	</section>
 </article>

@@ -122,11 +122,6 @@
 			"count": 1
 		}
 	},
-	"src/global.d.ts": {
-		"no-unused-vars": {
-			"count": 31
-		}
-	},
 	"src/lib/DrawAgent.svelte": {
 		"svelte/no-navigation-without-resolve": {
 			"count": 1
@@ -412,14 +407,6 @@
 			"count": 5
 		}
 	},
-	"src/routes/tools/+page.svelte": {
-		"no-empty": {
-			"count": 2
-		},
-		"svelte/no-navigation-without-resolve": {
-			"count": 5
-		}
-	},
 	"src/routes/tools/box/+page.svelte": {
 		"svelte/no-navigation-without-resolve": {
 			"count": 2
@@ -453,11 +440,6 @@
 		},
 		"svelte/require-each-key": {
 			"count": 1
-		}
-	},
-	"src/routes/tools/privacy/+page.svelte": {
-		"svelte/no-navigation-without-resolve": {
-			"count": 3
 		}
 	},
 	"tests/draw-agent.live.spec.js": {

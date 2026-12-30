@@ -43,7 +43,9 @@ export function networkPhases(
 		request_wait_ms: responseStart - requestStart,
 		headers_delay_ms: Math.max(0, headers - responseStart),
 		worker_ms: server('worker'),
-		generation_ms: server('generation')
+		generation_ms: server('generation'),
+		...(server('lookup') !== undefined ? { lookup_ms: server('lookup') } : {}),
+		...(server('serialize') !== undefined ? { serialize_ms: server('serialize') } : {})
 	};
 }
 

@@ -163,6 +163,7 @@ export async function loadSiteSearch(fetch, platform, params, generation) {
 	const started = performance.now();
 	const env = platform?.env;
 	const key = resultKey(params, generation, env?.CF_VERSION_METADATA?.id);
+	let catalogStart = started;
 	let indexed = started;
 	let indexMs = 0;
 	/** @type {'unused'|'built'|'reused'|'restored'} */
@@ -175,6 +176,7 @@ export async function loadSiteSearch(fetch, platform, params, generation) {
 		params,
 		async (page, complete) => {
 			// Start only after a result-cache miss. Never send the query or run AI speculatively.
+			catalogStart = performance.now();
 			const catalog = await loadSearchCatalog(fetch, platform, page.terms, generation);
 			const alias = aliases.get(
 				page.terms.text.toLowerCase().replace(/^\//, '').replace(/\/$/, '').replaceAll(' ', '-')
@@ -198,7 +200,7 @@ export async function loadSiteSearch(fetch, platform, params, generation) {
 		},
 		() => current?.generation === generation && current?.verified === true
 	);
-	if (cache === 'hit') indexed = performance.now();
+	if (cache === 'hit') catalogStart = indexed = performance.now();
 	return {
 		...result,
 		timing: {
@@ -206,7 +208,8 @@ export async function loadSiteSearch(fetch, platform, params, generation) {
 			indexState,
 			source,
 			indexMs,
-			loadMs: Math.round((indexed - started) * 100) / 100,
+			lookupMs: Math.round((catalogStart - started) * 100) / 100,
+			loadMs: Math.round((indexed - catalogStart) * 100) / 100,
 			searchMs: Math.round((performance.now() - indexed) * 100) / 100
 		}
 	};

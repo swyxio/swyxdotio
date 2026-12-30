@@ -19,7 +19,13 @@ export async function GET({ params, platform }) {
 	const card = resolveArticleCard(manifest, params.slug);
 	if (!card) throw error(404, 'Unknown article');
 
-	const article = manifest?.blogposts.find((item) => item.slug === params.slug);
+	const article = manifest?.blogposts.find((item) => item.slug === params.slug && !item.isPrivate);
 	card.image = await fetchCardImage(article?.image, globalThis.fetch);
-	return renderNotebookCard(card);
+	const response = await renderNotebookCard(card);
+	if (article?.image && !card.image) {
+		// A transient cover failure must not make a text-only card immutable.
+		response.headers.set('Cache-Control', 'public, max-age=60, s-maxage=60');
+		response.headers.set('X-OG-Image', 'unavailable');
+	}
+	return response;
 }

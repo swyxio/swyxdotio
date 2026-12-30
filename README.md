@@ -215,9 +215,11 @@ Worker entrypoint. The bindings live in `wrangler.presence.toml`. Only ChatRoom 
 with a 48-hour retention period. PresenceRoom keeps reader state in socket attachments.
 
 ```sh
-# Local: build the SvelteKit Worker, then run both Workers together
-npm run build
-npm run preview:presence
+# Local: build, seed public test posts and launch both Workers.
+# No GitHub credentials, remote content fetch or existing local KV required.
+# Optional .dev.vars overrides the test defaults for local owner verification.
+npm run build && npm run preview:presence
+# Open /america250 in two browser windows to verify the article and live readers.
 
 # Production: this order is required for the external binding
 npm run deploy:presence
@@ -475,7 +477,7 @@ After deployment:
 ## Commands
 
 - `npm run search:snapshot` loads public writing and recordings into the ignored
-  `test-results/search-catalog.json` and prints its SHA-256. It uses the normal content loader.
+  `.search-cache/search-catalog.json` and prints its SHA-256. It uses the normal content loader.
 - `npm run search:eval` replays the retrieval questions against that snapshot offline, with no
   model or Worker calls. Notebook search CI caches the snapshot per revision. To rerun the
   same input locally, keep that file and run only the evaluation command. Run the snapshot
@@ -496,6 +498,15 @@ After deployment:
   and to the completed list. It checks the first target and budgets 1 s and 1.5 s at p95.
   Any single first link or launch over 1 s or completion over 1.5 s fails the probe.
   Override the Chromium executable with `CHROMIUM_PATH` when needed.
+  For a fixed release comparison, save a baseline with
+  `npm run --silent search:monitor -- --release > before.json`, then use
+  `npm run --silent search:monitor -- --compare before.json`. The dialog benchmark accepts
+  the same flags. Both disable reporting and show counts by cache and index state. Deltas
+  require matching samples with observed cold starts. Check warnings before comparing runs.
+  `ttfb_ms` includes the trip to the Worker. `unattributed_ms` is the remainder after
+  subtracting Worker wall time. It includes transit and scheduling. The
+  [Workers clock](https://developers.cloudflare.com/workers/runtime-apis/performance/)
+  can stand still during CPU work, so a zero index duration cannot rule out a slow build.
   Both commands print JSON. Set `SEARCH_ROUNDS` to repeat, or `SEARCH_BASE` for a local worker.
   Add `-- --posthog` to send production probes to the dedicated swyx.io PostHog project.
   Keep probe runs separate from readers by filtering `site_search_performance` by `surface`.
@@ -569,7 +580,18 @@ After deployment:
 - `npm run deploy:monitor` — deploy the hourly read/presence monitor Worker
 - `node --test tests/*.test.mjs` — fast unit and contract tests, including OG and read analytics
 - `node tests/markdown.test.mjs` — markdown renderer regression checks
-- `npm test` — Playwright e2e (requires GH content)
+- After `npm ci` or a Playwright upgrade, run `npm run test:browser` to install the matching Chromium
+  and headless shell. Use `npx playwright install webkit` for WebKit. An existing cache may belong
+  to a different release. Run `npm test -- tests/search-filters.spec.js` for the offline search check.
+  The local Worker and presence preview share a seeded test directory under `.wrangler/preview`.
+  Stop any other server on 4173 before starting the suite. The fixture is separate from the
+  public snapshot used by search:eval and search:bench.
+- `npm test` — Playwright e2e (uses the offline preview manifest). Set
+  `PLAYWRIGHT_EXPERIMENTAL=1` to run Chromium with experimental web platform features.
+- During a rollout, `READER_SAMPLES=5 node scripts/reader-rollout.mjs` opens fresh browser
+  contexts on /america250. It checks the two hashed JavaScript entries, records cache
+  headers, and opens reader settings. Set `READER_BASE` for a preview. No room or analytics
+  requests are sent.
 
 Existing ESLint findings are tracked by file and rule in `eslint-suppressions.json`. Lint fails
 when a rule's count increases in a file or has no baseline; it cannot distinguish individual

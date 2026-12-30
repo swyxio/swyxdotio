@@ -9,7 +9,8 @@ keep_vars = true
 # The adapter-cloudflare build emits both `_worker.js` (SSR) and the static assets
 # into .svelte-kit/cloudflare; the platform serves assets first, then falls back to
 # the worker for dynamic/SSR routes.
-main = ".svelte-kit/cloudflare/_worker.js"
+# The thin wrapper makes rollout-related asset misses safe to retry.
+main = "workers/site.js"
 
 [vars]
 GOOGLE_REDIRECT_URI = "https://swyx.io/tools/auth/google/callback"

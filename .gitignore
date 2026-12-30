@@ -22,3 +22,4 @@ vite.config.ts.timestamp-*
 /.podcast-migration/
 /.podcast-studio-credentials
 test-results/
+.search-cache/

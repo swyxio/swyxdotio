@@ -1,12 +1,22 @@
+import { resolveSearchRedirect } from './redirects.js';
 import { SITE_URL } from './siteConfig.js';
 
-export const PUBLIC_PAGE_PATHS = ['/', '/about', '/now', '/ideas', '/podcasts', '/portfolio', '/subscribe'];
+export const PUBLIC_PAGE_PATHS = [
+	'/',
+	'/about',
+	'/now',
+	'/ideas',
+	'/podcasts',
+	'/portfolio',
+	'/subscribe'
+];
 
 /**
  * @param {import('./types').ContentItem[]} posts
  * @param {string[]} [pagePaths]
+ * @param {[string,string][]} [redirects]
  */
-export function buildSitemap(posts, pagePaths = PUBLIC_PAGE_PATHS) {
+export function buildSitemap(posts, pagePaths = PUBLIC_PAGE_PATHS, redirects = []) {
 	const entries = new Map();
 
 	for (const path of pagePaths) {
@@ -18,6 +28,10 @@ export function buildSitemap(posts, pagePaths = PUBLIC_PAGE_PATHS) {
 		if (post.isPrivate) continue;
 		const localUrl = publicContentUrl(post);
 		if (!localUrl) continue;
+		const path = new URL(localUrl).pathname;
+		// A retired article can now point at a filtered collection or another site.
+		// Only advertise the destination if it has its own canonical entry.
+		if (resolveSearchRedirect(path, redirects) !== path) continue;
 		entries.set(localUrl, {
 			url: localUrl,
 			lastModified: toIsoDate(post.ghMetadata?.updated_at ?? post.date)
@@ -42,6 +56,9 @@ export function publicContentUrl(post) {
 		canonical.protocol = 'https:';
 		canonical.hostname = 'swyx.io';
 		canonical.pathname = canonical.pathname.replace(/\/$/, '') || '/';
+		const shortPath = canonical.pathname.replace(/^\/writing\//, '/');
+		if (shortPath.toLowerCase() === fallback.pathname.toLowerCase())
+			canonical.pathname = fallback.pathname;
 		canonical.port = '';
 		canonical.hash = '';
 		canonical.search = '';

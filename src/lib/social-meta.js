@@ -1,3 +1,4 @@
+import { publicContentUrl } from './sitemap.js';
 import { MY_TWITTER_HANDLE, SITE_TITLE, SITE_URL } from './siteConfig.js';
 import {
 	articleStructuredData,
@@ -6,6 +7,8 @@ import {
 } from './structured-data.js';
 
 export const OG_DESIGN_VERSION = '1';
+// Invalidate previously cropped or text-only article cards. Page designs are unchanged.
+const ARTICLE_DESIGN_VERSION = '2';
 
 /**
  * @typedef {'identity' | 'collection' | 'audio' | 'portfolio' | 'newsletter'} PageCardKind
@@ -52,7 +55,8 @@ export const PAGE_SOCIAL_CARDS = {
 	now: {
 		kind: 'identity',
 		title: 'What swyx is doing now',
-		description: 'A dated note on what has Shawn Wang’s attention: current work, writing, and priorities.',
+		description:
+			'A dated note on what has Shawn Wang’s attention: current work, writing, and priorities.',
 		label: 'Now',
 		path: '/now',
 		imageAlt: 'What Shawn Wang is doing now'
@@ -132,9 +136,9 @@ export function getPageSocialMeta(key) {
 export function getArticleSocialMeta(article, canonical) {
 	const updated = article.ghMetadata?.updated_at ?? article.date;
 	const updatedVersion = normaliseVersionDate(updated);
-	const version = `${updatedVersion}-${OG_DESIGN_VERSION}`;
+	const version = `${updatedVersion}-${ARTICLE_DESIGN_VERSION}`;
 	const imagePath = `/og/article/${encodeURIComponent(article.slug)}.png?v=${encodeURIComponent(version)}`;
-	const normalizedCanonical = normalizeCanonical(canonical);
+	const normalizedCanonical = publicContentUrl({ ...article, canonical }) ?? canonical;
 
 	/** @type {SocialMetadata} */
 	const metadata = {
@@ -149,20 +153,6 @@ export function getArticleSocialMeta(article, canonical) {
 	};
 	metadata.structuredData = articleStructuredData(article, metadata);
 	return metadata;
-}
-
-/** @param {string} canonical */
-function normalizeCanonical(canonical) {
-	try {
-		const url = new URL(canonical, SITE_URL);
-		if (url.hostname === 'www.swyx.io' || url.hostname === 'swyx.io') {
-			url.hostname = 'swyx.io';
-			url.pathname = url.pathname.replace(/\/$/, '') || '/';
-		}
-		return url.href;
-	} catch {
-		return canonical;
-	}
 }
 
 /** @param {Date | string} value */

@@ -92,7 +92,7 @@ export function renderNotebookTemplate(card, portrait) {
 	const imageWindow = hasArticleImage
 		? div(
 				`${FLEX}width:38%;height:390px;padding:10px;background:#FFF;border:2px solid #CFD5DE;box-shadow:7px 8px 0 rgba(37,99,235,.12);transform:rotate(1deg);`,
-				image(card.image ?? '', 'width:100%;height:100%;object-fit:cover', card.imageAlt ?? '')
+				image(card.image ?? '', 'width:100%;height:100%;object-fit:contain', card.imageAlt ?? '')
 			)
 		: '';
 	const body = div(

@@ -59,16 +59,19 @@ function markdownToPlainText(text) {
  */
 export function decodeHtmlEntities(text) {
 	const named = { amp: '&', apos: "'", gt: '>', lt: '<', quot: '"' };
-	return text.replace(/&(?:#(\d+)|#x([\da-f]+)|(amp|apos|gt|lt|quot));/gi, (match, decimal, hex, name) => {
-		if (name) return named[/** @type {keyof typeof named} */ (name.toLowerCase())];
-		const codePoint = Number.parseInt(decimal || hex, hex ? 16 : 10);
-		if (!Number.isInteger(codePoint) || codePoint < 0 || codePoint > 0x10ffff) return match;
-		try {
-			return String.fromCodePoint(codePoint);
-		} catch {
-			return match;
+	return text.replace(
+		/&(?:#(\d+)|#x([\da-f]+)|(amp|apos|gt|lt|quot));/gi,
+		(match, decimal, hex, name) => {
+			if (name) return named[/** @type {keyof typeof named} */ (name.toLowerCase())];
+			const codePoint = Number.parseInt(decimal || hex, hex ? 16 : 10);
+			if (!Number.isInteger(codePoint) || codePoint < 0 || codePoint > 0x10ffff) return match;
+			try {
+				return String.fromCodePoint(codePoint);
+			} catch {
+				return match;
+			}
 		}
-	});
+	);
 }
 
 /**
@@ -82,4 +85,25 @@ function truncateAtWord(text, maxLength) {
 		.replace(/\s+\S*$/, '')
 		.trimEnd();
 	return `${shortened || text.slice(0, Math.max(0, maxLength - 1)).trimEnd()}…`;
+}
+
+/**
+ * Give articles that reuse an opening paragraph their own search snippets.
+ * Use the publication number only for separate issues with identical titles.
+ * @param {Pick<import('./types').ContentItem,'title'|'description'|'slug'|'ghMetadata'>} post
+ * @param {Pick<import('./types').ContentItem,'title'|'description'|'slug'|'isPrivate'>[]} posts
+ */
+export function articleDescription(post, posts) {
+	if (!post.description) return post.description;
+	const repeated = posts.filter(
+		(other) =>
+			other.slug !== post.slug && !other.isPrivate && other.description === post.description
+	);
+	if (!repeated.length) return post.description;
+	const number = post.ghMetadata?.issueUrl?.match(/\/issues\/(\d+)$/)?.[1];
+	const title =
+		number && repeated.some((other) => other.title === post.title)
+			? post.title + ' (#' + number + ')'
+			: post.title;
+	return extractContentDescription('', title + ' — ' + post.description);
 }

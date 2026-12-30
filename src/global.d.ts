@@ -92,14 +92,14 @@ interface DurableObjectNamespace {
 }
 
 declare namespace App {
-	interface Error {
+	export interface Error {
 		code?: 'account_changed';
 	}
-	interface Locals {
+	export interface Locals {
 		searchGeneration?: string;
 	}
 	// interface PageData {}
-	interface Platform {
+	export interface Platform {
 		env?: {
 			AI?: {
 				run(

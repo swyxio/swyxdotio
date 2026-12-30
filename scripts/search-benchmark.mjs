@@ -12,9 +12,9 @@ import {
 	projectSearchCatalog
 } from '../src/lib/server/site-search.js';
 
-const raw = readFileSync('test-results/search-catalog.json', 'utf8');
-const postings = 'test-results/search-postings.json';
-const path = 'test-results/search-passages.json';
+const raw = readFileSync('.search-cache/search-catalog.json', 'utf8');
+const postings = '.search-cache/search-postings.json';
+const path = '.search-cache/search-passages.json';
 const redirects = parseSearchRedirects(readFileSync('_redirects', 'utf8'));
 const catalog = () => {
 	const items = JSON.parse(raw);

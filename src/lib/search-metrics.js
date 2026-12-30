@@ -16,6 +16,8 @@ const phases = [
 	'headers_delay_ms',
 	'worker_ms',
 	'generation_ms',
+	'lookup_ms',
+	'serialize_ms',
 	'ttfb_ms',
 	'download_ms',
 	'render_ms',

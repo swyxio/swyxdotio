@@ -30,10 +30,10 @@ test('Subscribe owns one newsletter invitation without changing other Newsletter
 test('the embedded newsletter preserves the existing email submission contract', () => {
 	assert.match(
 		newsletter,
-		/action="https:\/\/buttondown\.email\/api\/emails\/embed-subscribe\/swyx"/
+		/action="https:\/\/buttondown\.com\/api\/emails\/embed-subscribe\/swyx"/
 	);
 	assert.match(newsletter, /method="post"/);
-	assert.match(newsletter, /target="popupwindow"/);
+	assert.doesNotMatch(newsletter, /window\.open|target=/);
 	assert.match(newsletter, /name="email"/);
 	assert.match(newsletter, /type="email"/);
 	assert.match(newsletter, /required=\{true\}/);

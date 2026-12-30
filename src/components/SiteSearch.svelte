@@ -35,32 +35,18 @@
 	}
 	onMount(() => warmTitles(generation));
 	onMount(() => {
-		function shortcut(event: KeyboardEvent) {
-			if (
-				event.defaultPrevented ||
-				event.isComposing ||
-				event.repeat ||
-				event.altKey ||
-				event.shiftKey ||
-				(!event.metaKey && !event.ctrlKey) ||
-				event.key.toLowerCase() !== 'k' ||
-				event.code !== 'KeyK'
-			)
-				return;
-			const target = event.target;
-			if (
-				target instanceof Element &&
-				target.closest(
-					'input, textarea, select, [contenteditable], [role="textbox"], [role="combobox"]'
-				)
-			)
-				return;
-			if (document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')) return;
-			event.preventDefault();
+		const root = document.documentElement;
+		const launch = () => {
+			delete root.dataset.pendingSearch;
 			void open();
-		}
-		window.addEventListener('keydown', shortcut, true);
-		return () => window.removeEventListener('keydown', shortcut, true);
+		};
+		window.addEventListener('swyx:open-search', launch);
+		root.dataset.searchReady = '';
+		if ('pendingSearch' in root.dataset) launch();
+		return () => {
+			delete root.dataset.searchReady;
+			window.removeEventListener('swyx:open-search', launch);
+		};
 	});
 </script>
 

@@ -25,7 +25,7 @@ function toBase64(buffer) {
  * @param {number} [timeoutMs]
  * @returns {Promise<string | undefined>}
  */
-export async function fetchCardImage(source, providedFetch, timeoutMs = IMAGE_TIMEOUT_MS) {
+export async function fetchCardImage(source, providedFetch, timeoutMs) {
 	if (!source) return undefined;
 	let url;
 	try {
@@ -35,6 +35,14 @@ export async function fetchCardImage(source, providedFetch, timeoutMs = IMAGE_TI
 	}
 	if (url.protocol !== 'https:') return undefined;
 
+	// A GitHub upload includes a redirect to the attachment CDN. Keep the
+	// shorter budget for unrelated hosts and one deadline through body reads.
+	const isUpload =
+		!url.username &&
+		!url.password &&
+		url.origin === 'https://github.com' &&
+		/^\/user-attachments\/assets\/[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(url.pathname);
+	const deadline = timeoutMs ?? (isUpload ? 5000 : IMAGE_TIMEOUT_MS);
 	const controller = new AbortController();
 	/** @type {ReadableStreamDefaultReader<Uint8Array> | undefined} */
 	let reader;
@@ -87,7 +95,7 @@ export async function fetchCardImage(source, providedFetch, timeoutMs = IMAGE_TI
 				timeout = setTimeout(() => {
 					controller.abort();
 					resolve(undefined);
-				}, timeoutMs);
+				}, deadline);
 			})
 		]);
 	} catch {
