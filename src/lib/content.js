@@ -1,7 +1,6 @@
 import { articleNeighbors } from './article-neighbors.js';
 import { env } from '$env/dynamic/private';
-import grayMatter from 'gray-matter';
-
+import { readIssueMatter } from './content-publication.js';
 import {
 	GH_USER_REPO,
 	APPROVED_POSTERS_GH_USERNAME,
@@ -12,7 +11,7 @@ import slugify from 'slugify';
 import { renderMarkdown } from './markdown';
 import { articleFeatures } from './article-toc.js';
 import { featuredEssay } from './featured-essays.js';
-import { extractContentDescription } from './content-description.js';
+import { articleDescription, extractContentDescription } from './content-description.js';
 import { isBlogSlug, normalizeBlogSlug } from './slug';
 import {
 	isContentManifestStale,
@@ -344,6 +343,7 @@ export async function getContent(providedFetch, slug, contentManifest, options) 
 
 		return {
 			...blogpost,
+			description: articleDescription(blogpost, allBlogposts),
 			content,
 			...articleFeatures(content, featuredEssay(slug)?.quote),
 			neighbors: articleNeighbors(allBlogposts, slug)
@@ -360,7 +360,7 @@ export async function getContent(providedFetch, slug, contentManifest, options) 
 function parseIssue(issue) {
 	const src = issue.body;
 	try {
-		const { content, data } = grayMatter(src);
+		const { content, data } = readIssueMatter(src, issue.html_url);
 		let title = data.title ?? issue.title;
 		let slug;
 		if (data.slug) {
@@ -421,7 +421,10 @@ function parseIssue(issue) {
 			}
 		};
 	} catch (err) {
-		console.log(issue.title, err);
+		console.error('Published issue parse failed', {
+			issueUrl: issue.html_url,
+			errorName: errorName(err)
+		});
 		throw err;
 	}
 }

@@ -7,7 +7,7 @@
 import { error, json } from '@sveltejs/kit';
 import grayMatter from 'gray-matter';
 import slugify from 'slugify';
-import { missingPublication } from '$lib/content-publication.js';
+import { DuplicateSlugError, missingPublication } from '$lib/content-publication.js';
 import { refreshContentManifest } from '$lib/content';
 import { readContentCacheGeneration } from '$lib/content-manifest';
 import { assertBlogSlug } from '$lib/slug';
@@ -109,7 +109,13 @@ export async function POST({ request, platform, fetch }) {
 	try {
 		refreshedBlogposts = await refresh();
 	} catch (err) {
-		console.error('Content manifest refresh failed; keeping existing edge cache', err);
+		if (err instanceof DuplicateSlugError) {
+			console.error(err.message);
+			throw error(422, err.message);
+		}
+		console.error('Content manifest refresh failed; keeping existing edge cache', {
+			errorName: err instanceof Error ? err.name : 'unknown'
+		});
 		throw error(502, 'content manifest refresh failed');
 	}
 

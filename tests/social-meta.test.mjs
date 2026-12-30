@@ -52,7 +52,7 @@ test('article metadata owns its image URL and versions it from GitHub updates', 
 	assert.equal(metadata.canonical, 'https://swyx.io/pick-up-what-they-put-down');
 	assert.equal(
 		metadata.image,
-		'https://swyx.io/og/article/pick-up-what-they-put-down.png?v=2026-07-17T12%3A34%3A56.000Z-1'
+		'https://swyx.io/og/article/pick-up-what-they-put-down.png?v=2026-07-17T12%3A34%3A56.000Z-2'
 	);
 	assert.doesNotMatch(metadata.image, /example\.com/);
 	assert.equal(metadata.structuredData?.['@type'], 'BlogPosting');

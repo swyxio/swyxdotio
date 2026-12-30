@@ -29,3 +29,25 @@ test('other issue activity cannot schedule extra refreshes', () => {
 	])
 		assert.equal(missingPublication(event, []), false);
 });
+
+import { readIssueMatter, DuplicateSlugError } from '../src/lib/content-publication.js';
+
+test('duplicate slugs identify the issue and line without exposing unpublished YAML', () => {
+	const url = publication.issue.html_url;
+	const draft = '---\nslug: old-name\nslug: /new-name\ntoken: private\n---\nSecret';
+	assert.throws(
+		() => readIssueMatter(draft, url),
+		(err) => {
+			assert.ok(err instanceof DuplicateSlugError);
+			assert.ok(err.message.includes(url));
+			assert.match(err.message, /line 3.*slug: new-name/);
+			assert.doesNotMatch(err.message, /private|Secret|old-name/);
+			return true;
+		}
+	);
+	assert.equal(readIssueMatter('---\nslug: new-name\n---\nBody', url).data.slug, 'new-name');
+	assert.throws(
+		() => readIssueMatter(draft.replaceAll('slug:', 'title:'), url),
+		(err) => !(err instanceof DuplicateSlugError)
+	);
+});

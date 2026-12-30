@@ -72,3 +72,22 @@ test('sitemap removes trailing article slashes so canonical entries never redire
 	assert.match(xml, /<loc>https:\/\/swyx\.io\/new-mac-setup<\/loc>/);
 	assert.doesNotMatch(xml, /new-mac-setup\/<\/loc>/);
 });
+
+import { parseSearchRedirects } from '../src/lib/redirects.js';
+import { readFileSync } from 'node:fs';
+test('legacy writing URLs resolve to articles and retired talk redirects stay out', () => {
+	const paths = parseSearchRedirects(
+		readFileSync(new URL('../_redirects', import.meta.url), 'utf8')
+	);
+	const post = { title: 'Test', date: new Date(), category: 'note' };
+	const body = buildSitemap(
+		[
+			{ ...post, slug: 'shoe-dog', canonical: 'http://www.swyx.io/writing/shoe-dog/' },
+			{ ...post, slug: 'reactrally', canonical: 'https://www.swyx.io/ReactRally' }
+		],
+		[],
+		paths
+	);
+	assert.ok(body.includes('https://swyx.io/shoe-dog</loc>'));
+	assert.doesNotMatch(body, /writing|rally|ideas/i);
+});

@@ -93,5 +93,23 @@ await check('plain paragraphs render', async () => {
 	assert.match(html, /<strong>bold<\/strong>/);
 });
 
+await check('old internal links use HTTPS and code examples stay literal', async () => {
+	const html = await renderMarkdown(
+		'[Local](http://swyx.io/long#end) [Elsewhere](http://swyx.io.example/) \n\n`http://swyx.io/literal`'
+	);
+	assert.ok(html.includes('href="https://swyx.io/long#end"'));
+	assert.ok(html.includes('href="http://swyx.io.example/"'));
+	assert.ok(html.includes('<code>http://swyx.io/literal</code>'));
+});
+
+await check('the large legacy demo downloads on demand, leaving other images inline', async () => {
+	const html = await renderMarkdown(
+		'![omnibox](/assets/netlify-omnibox.gif)\n\n![Photo](/assets/photo.png)'
+	);
+	assert.ok(html.includes('<a href="/assets/netlify-omnibox.gif">'));
+	assert.doesNotMatch(html, /<img src="[^"]+gif"/);
+	assert.ok(html.includes('<img src="/assets/photo.png"'));
+});
+
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll markdown checks passed');
 process.exit(failures ? 1 : 0);

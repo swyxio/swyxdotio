@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { decodeHtmlEntities, extractContentDescription } from '../src/lib/content-description.js';
+import {
+	articleDescription,
+	decodeHtmlEntities,
+	extractContentDescription
+} from '../src/lib/content-description.js';
 
 test('uses and cleans an explicit frontmatter description', () => {
 	assert.equal(
@@ -49,4 +53,20 @@ test('returns an empty string when no prose exists', () => {
 test('decodes legacy HTML entities before producing plain text', () => {
 	assert.equal(decodeHtmlEntities('Swyx&#39;s &amp; friends'), "Swyx's & friends");
 	assert.equal(extractContentDescription('', '&gt; A quoted description'), 'A quoted description');
+});
+
+test('duplicate intros get distinct descriptions without exposing drafts', () => {
+	const post = {
+		slug: 'one',
+		title: 'Setup',
+		description: 'My notes',
+		ghMetadata: { issueUrl: 'https://github.com/test/notes/issues/123' }
+	};
+	const next = { ...post, slug: 'two', title: 'Next setup' };
+	assert.equal(articleDescription(post, [post, { ...next, isPrivate: true }]), post.description);
+	assert.equal(articleDescription(post, [post, next]), 'Setup — My notes');
+	assert.equal(
+		articleDescription(post, [post, { ...next, title: post.title }]),
+		'Setup (#123) — My notes'
+	);
 });

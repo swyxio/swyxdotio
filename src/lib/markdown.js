@@ -178,7 +178,19 @@ function createRenderer() {
  * @returns {Promise<string>}
  */
 export async function renderMarkdown(md) {
-	const html = await createRenderer().parse(md ?? '');
+	// Upgrade internal destinations in rendered links, preserving literal examples
+	// in code and the original spelling of external URLs.
+	const html = (await createRenderer().parse(md ?? ''))
+		.replace(
+			/(<a\b[^>]*?\s+href\s*=\s*["'])http:\/\/(?:www\.)?swyx\.io(?=[/?#"' ])/gi,
+			'$1https://swyx.io'
+		)
+		// The legacy omnibox demo is a 1.8 MB animation. Keep a direct link so
+		// people reading on metered connections can choose to download it.
+		.replace(
+			/<img src="(\/assets\/netlify-omnibox\.gif)" alt="omnibox"\s*\/?>/gi,
+			'<a href="$1">Watch the Netlify omnibox demo (animated GIF, 1.8 MB)</a>'
+		);
 	// Build navigation from the rendered IDs so duplicate headings and existing
 	// fragment links use exactly the same destinations as the article.
 	const headings = [...html.matchAll(/^<h([1-6]) id="([^"]+)">([\s\S]*?)<\/h\1>/gm)];
