@@ -47,6 +47,8 @@ try {
 		let hydrated = false;
 		try {
 			await page.goto(new URL('/america250', base).href, { waitUntil: 'commit', timeout: 15000 });
+			// LiveChat renders this button only after onMount sets ready. A visible
+			// article or a successful document response alone cannot pass the probe.
 			const settings = page.getByRole('button', { name: 'Live reader settings' });
 			await settings.click({ timeout: 12000 });
 			await page.waitForFunction(

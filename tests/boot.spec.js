@@ -43,6 +43,7 @@ for (const persistent of [false, true]) {
 				await expect.poll(() => failures).toBe(2);
 				await page.waitForLoadState('load');
 				await expect(page.locator('article').first()).toBeVisible();
+				await expect(page.getByRole('button', { name: 'Live reader settings' })).toHaveCount(0);
 				await expect(page.locator('html')).not.toHaveAttribute('data-search-ready', '');
 			} else {
 				await expect(page.locator('html')).toHaveAttribute('data-search-ready', '');

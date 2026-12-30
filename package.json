@@ -17,7 +17,7 @@
 		"preview": "wrangler dev",
 		"preview:draw": "wrangler dev -c wrangler.toml -c wrangler.draw.toml",
 		"preview:seed": "node scripts/seed-preview.mjs",
-		"preview:presence": "npm run preview:seed && wrangler dev -c wrangler.toml -c wrangler.presence.toml --local --persist-to .wrangler/preview --env-file tests/fixtures/draw.dev.vars",
+		"preview:presence": "node scripts/seed-preview.mjs --presence",
 		"test:browser": "playwright install chromium",
 		"deploy": "node scripts/deploy-main.mjs",
 		"deploy:presence": "wrangler deploy -c wrangler.presence.toml",

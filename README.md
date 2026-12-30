@@ -216,7 +216,8 @@ with a 48-hour retention period. PresenceRoom keeps reader state in socket attac
 
 ```sh
 # Local: build, seed public test posts and launch both Workers.
-# No GitHub credentials, network content fetch or existing local KV required.
+# No GitHub credentials, remote content fetch or existing local KV required.
+# Optional .dev.vars overrides the test defaults for local owner verification.
 npm run build && npm run preview:presence
 # Open /america250 in two browser windows to verify the article and live readers.
 

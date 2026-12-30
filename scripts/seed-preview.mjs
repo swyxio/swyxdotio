@@ -1,6 +1,6 @@
 // A small, offline publication for the browser suites. Local Wrangler state only.
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import {
 	CONTENT_CACHE_GENERATION_KEY,
 	CONTENT_MANIFEST_KEY,
@@ -78,3 +78,27 @@ execFileSync(
 	['kv', 'bulk', 'put', file, '--binding', 'CONTENT_MANIFEST', '--local', '--persist-to', dir],
 	{ stdio: 'inherit' }
 );
+
+// Keep the presence Worker's local owner setup, even with the test defaults.
+// An explicit --env-file disables auto-discovery. A missing file also prevents
+// Wrangler's Node launcher from starting, so only pass an existing override.
+if (process.argv[2] === '--presence') {
+	execFileSync(
+		'wrangler',
+		[
+			'dev',
+			'-c',
+			'wrangler.toml',
+			'-c',
+			'wrangler.presence.toml',
+			'--local',
+			'--persist-to',
+			dir,
+			'--env-file',
+			'tests/fixtures/draw.dev.vars',
+			...(existsSync('.dev.vars') ? ['--env-file', '.dev.vars'] : []),
+			...process.argv.slice(3)
+		],
+		{ stdio: 'inherit' }
+	);
+}

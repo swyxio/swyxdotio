@@ -32,7 +32,9 @@ export class DuplicateSlugError extends Error {
 /** @param {string} source @param {string} issueUrl */
 export function readIssueMatter(source, issueUrl) {
 	try {
-		return matter(source);
+		// gray-matter caches before parsing. An options object bypasses any
+		// empty result left behind by a failed webhook or a previous refresh.
+		return matter(source, {});
 	} catch (error) {
 		const yaml = /** @type {{reason?:string,mark?:{line:number}}} */ (error);
 		const line = yaml.mark?.line;
