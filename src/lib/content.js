@@ -1,6 +1,7 @@
 import { articleNeighbors } from './article-neighbors.js';
 import { env } from '$env/dynamic/private';
 import grayMatter from 'gray-matter';
+import { contentIssueError } from './content-issue-error.js';
 
 import {
 	GH_USER_REPO,
@@ -421,7 +422,8 @@ function parseIssue(issue) {
 			}
 		};
 	} catch (err) {
-		console.log(issue.title, err);
-		throw err;
+		const wrapped = contentIssueError(issue, err);
+		console.error(wrapped.message);
+		throw wrapped;
 	}
 }
