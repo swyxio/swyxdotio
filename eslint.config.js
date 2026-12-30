@@ -6,7 +6,7 @@ import globals from 'globals';
 import svelteConfig from './svelte.config.js';
 
 export default [
-	{ ignores: ['.svelte-kit/**', '.wrangler/**', 'build/**', 'static/**', 'test-results/**'] },
+	{ ignores: ['.svelte-kit/**', '.wrangler/**', 'build/**', 'static/**', 'test-results/**', '.search/**'] },
 	js.configs.recommended,
 	...svelte.configs.recommended,
 	{

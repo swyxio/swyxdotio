@@ -37,7 +37,7 @@ jobs:
       - uses: actions/cache@v4
         id: catalog
         with:
-          path: test-results/search-catalog.json
+          path: .search/search-catalog.json
           key: public-search-v1-${{ github.sha }}
       - if: steps.catalog.outputs.cache-hit != 'true'
         run: npm run search:snapshot
