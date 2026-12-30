@@ -33,8 +33,8 @@ try {
 		'venue',
 		'venues'
 	]);
-	await mkdir('test-results', { recursive: true });
-	await writeFile('test-results/search-catalog.json', snapshot);
+	await mkdir('.search-cache', { recursive: true });
+	await writeFile('.search-cache/search-catalog.json', snapshot);
 	console.log(
 		items.length,
 		'public items, SHA-256',
