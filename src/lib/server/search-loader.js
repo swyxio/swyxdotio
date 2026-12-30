@@ -17,9 +17,24 @@ import {
 	publishedSearchIndex,
 	projectSearchCatalog,
 	searchCatalog,
-	parseSearchRedirects
+	parseSearchRedirects,
+	resolveSearchRedirect
 } from './site-search.js';
 const redirects = parseSearchRedirects(redirectSource);
+// Only literal local redirects to an existing public article can be aliases.
+// Never treat wildcard rules, external URLs or filtered destinations as titles.
+const aliases = new Map();
+for (const [from] of redirects) {
+	if (!/^\/[a-z0-9_/-]+$/i.test(from)) continue;
+	const to = resolveSearchRedirect(from, redirects);
+	if (/^\/[a-z0-9_-]+$/.test(to)) aliases.set(from.slice(1).replace(/\/$/, '').toLowerCase(), to);
+}
+/** @param {import('../site-search.js').SearchResult} record */
+export function articleAliases(record) {
+	if (record.type !== 'article') return;
+	const names = [...aliases].filter(([, url]) => url === record.url).map(([name]) => name);
+	return names.length ? names : undefined;
+}
 /** @typedef {ReturnType<typeof cachedSearchIndex>} Catalog */
 /** @type {{generation:string, until:number, value:Promise<Catalog>, verified:boolean}|undefined} */
 let current;
@@ -146,6 +161,18 @@ export async function loadSiteSearch(fetch, platform, params, generation) {
 		async (page, complete) => {
 			// Start only after a result-cache miss. Never send the query or run AI speculatively.
 			const catalog = await loadSearchCatalog(fetch, platform, page.terms, generation);
+			const alias = aliases.get(
+				page.terms.text.toLowerCase().replace(/^\//, '').replace(/\/$/, '').replaceAll(' ', '-')
+			);
+			if (
+				alias &&
+				!page.terms.phrases.length &&
+				!page.terms.excluded.length &&
+				(page.type === 'article' || page.type === 'all') &&
+				catalog.records.some((r) => r.type === 'article' && r.url === alias)
+			) {
+				page = { ...page, terms: { ...page.terms, text: alias.slice(1).replaceAll('-', ' ') } };
+			}
 			source = catalog.projection ? 'projection' : 'content';
 			indexed = performance.now();
 			// Let vector I/O run while the first lexical query builds the lazy index.

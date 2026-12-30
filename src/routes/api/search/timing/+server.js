@@ -13,7 +13,7 @@ export async function POST({ url, platform, request, getClientAddress, fetch }) 
 	if (limiter && !(await limiter.limit({ key: getClientAddress() })).success) return empty(429);
 	let payload;
 	try {
-		const raw = await readSearchJson(request, 512);
+		const raw = await readSearchJson(request, 1024);
 		if (raw?.kind === 'lookup') {
 			if (url.hostname === 'swyx.io' && platform?.context) {
 				// Only newly discovered topics require a catalog check. It is

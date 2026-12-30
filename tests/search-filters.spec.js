@@ -536,6 +536,7 @@ test('dialog reports only completed anonymous queries and reuses a recent list',
 	await page.route('**/api/search?*', async (route) => {
 		searches++;
 		await route.fulfill({
+			headers: { 'Server-Timing': 'worker;dur=72, generation;dur=23' },
 			json: {
 				total: 1,
 				results: [
@@ -573,11 +574,14 @@ test('dialog reports only completed anonymous queries and reuses a recent list',
 		index_state: 'unused'
 	});
 	expect(events[0].phases.open_ms).toBeGreaterThanOrEqual(0);
+	expect(events[0].phases.request_wait_ms).toBeGreaterThanOrEqual(0);
+	expect(events[0].phases.worker_ms).toBe(72);
+	expect(events[0].phases.generation_ms).toBe(23);
 	const { dispatch_ms, ttfb_ms, download_ms, render_ms } = events[0].phases;
 	expect(dispatch_ms).toBeGreaterThanOrEqual(75);
 	for (const span of [ttfb_ms, download_ms, render_ms]) expect(span).toBeGreaterThanOrEqual(0);
 	expect(dispatch_ms + ttfb_ms + download_ms + render_ms).toBeCloseTo(events[0].duration, 1);
-	expect(JSON.stringify(events[0]).length).toBeLessThan(512);
+	expect(JSON.stringify(events[0]).length).toBeLessThan(1024);
 	await input.fill('my_private_text@example.com');
 	await expect.poll(() => events.length).toBe(2);
 	expect(events[1].name).toBe('other');
@@ -715,4 +719,37 @@ test('the dialog sends one public group on activation without the raw query', as
 	await expect
 		.poll(() => lookups)
 		.toEqual([{ kind: 'lookup', surface: 'dialog', name: 'writing:ai-landscape' }]);
+});
+
+test('return visits find public slugs and redirect aliases with both searches offline', async ({
+	page
+}) => {
+	await expect
+		.poll(() => page.evaluate(() => localStorage.getItem('swyx:article-titles:v1')))
+		.toContain('learn-in-public');
+	await page.route('**/api/search**', (route) => route.abort());
+	await page.reload();
+	await expect(page.locator('#notebook-search input[type=hidden][name=q]')).toBeAttached();
+	await page.keyboard.press('Control+k');
+	const input = page.locator('#site-search');
+	for (const [q, path] of [
+		['shorter type:article ', '/shorter'],
+		['lip', '/learn-in-public'],
+		['create-luck', '/luck']
+	]) {
+		await input.fill(q);
+		await expect(page.locator('.search-result').first()).toHaveAttribute('href', path);
+	}
+	await input.fill('lip type:talk ');
+	await expect(page.locator('.search-result[href="/learn-in-public"]')).toHaveCount(0);
+});
+
+test('a redirect alias opens the same article in quick and complete results', async ({ page }) => {
+	await page.keyboard.press('Control+k');
+	await page.locator('#site-search').fill('lip');
+	await expect(page.locator('.search-result').first()).toHaveAttribute('href', '/learn-in-public');
+	await expect(page.locator('.search-status')).toContainText('catalog match');
+	await expect(page.locator('.search-result').first()).toHaveAttribute('href', '/learn-in-public');
+	const api = await page.request.get('/api/search?q=lip&limit=8');
+	expect((await api.json()).results[0].url).toBe('/learn-in-public');
 });

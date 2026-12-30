@@ -93,7 +93,7 @@
 			<Nav onSearch={() => siteSearch?.open()} />
 		</div>
 	{/if}
-	<SiteSearch bind:this={siteSearch} />
+	<SiteSearch bind:this={siteSearch} generation={$page.data.searchGeneration} />
 	<main id="skip" class="site-main">
 		<slot />
 	</main>

@@ -2,6 +2,7 @@
 	import { onMount, tick } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { loadTitles, warmTitles } from '$lib/search-titles';
+	export let generation = '';
 	let Dialog: typeof import('./SearchDialog.svelte').default | undefined;
 	let opened = false;
 	let launching = false;
@@ -16,7 +17,7 @@
 			return;
 		launching = true;
 		openedAt = performance.now();
-		void loadTitles();
+		void loadTitles(generation);
 		origin = document.activeElement instanceof HTMLElement ? document.activeElement : null;
 		try {
 			Dialog = (await import('./SearchDialog.svelte')).default;
@@ -32,7 +33,7 @@
 		opened = false;
 		origin?.focus({ preventScroll: true });
 	}
-	onMount(warmTitles);
+	onMount(() => warmTitles(generation));
 	onMount(() => {
 		function shortcut(event: KeyboardEvent) {
 			if (
@@ -63,4 +64,9 @@
 	});
 </script>
 
-{#if opened && Dialog}<svelte:component this={Dialog} {openedAt} onClose={close} />{/if}
+{#if opened && Dialog}<svelte:component
+		this={Dialog}
+		{openedAt}
+		{generation}
+		onClose={close}
+	/>{/if}

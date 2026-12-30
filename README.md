@@ -503,7 +503,12 @@ After deployment:
   `sample_kind = chromium` (synthetic). The first edit includes `open_ms` separately.
   `dispatch_ms` includes debounce, `ttfb_ms` runs from fetch to headers, `download_ms`
   includes JSON decode and `render_ms` ends at DOM commit. These timings do not measure
-  physical paint. Compare TTFB with that request's `catalog_ms` and `search_ms`.
+  physical paint. For completed dialog fetches with Resource Timing available,
+  compare `pre_request_ms` (includes DNS and connect, with TLS inside connect),
+  `request_wait_ms` (request to first byte), and `headers_delay_ms` (first byte
+  to the headers callback). `worker_ms` covers the server hook through route handling,
+  including `generation_ms` for publication lookup. Compare these overlapping spans
+  with the same request's `catalog_ms` and `search_ms`. Missing measurements stay absent.
   `index_ms` is inside `search_ms` and can overlap vector work. The gap also includes
   edge and network time. Stall budgets are 1 s to open or first match and 1.5 s to finish.
   The dialog measures from the last edit, including debounce. Full results measure from
@@ -513,8 +518,12 @@ After deployment:
   ranking for up to an hour. Each request receives only its own page. Publishing changes
   the content generation, and a new deployment changes the Worker version.
 - On eligible connections, the dialog fetches public titles and filters when the page is
-  idle. Opening search also starts this request if needed. The title and path index stays
-  in memory for one minute. Body matches and excerpts still come from the Worker.
+  idle. Opening search also starts this request if needed. The complete title list stays
+  in memory for one minute. Return visits can immediately match local articles from
+  `swyx:article-titles:v1` while refreshing. Only public slugs, titles, dates, tags and
+  literal local redirect aliases are saved. The cache lasts up to one hour if the page
+  confirms the same publication, or one minute without a generation. A mismatch discards
+  saved matches. Body matches and excerpts still come from the Worker.
   The results page accepts `sort=newest` or `sort=oldest` and sorts the entire matching
   set before pagination. Undated pages follow dated items in either direction.
 - `site_search_lookup` counts a result opened in the dialog or a first page of search

@@ -92,3 +92,47 @@ test('quick search gives the original article priority over a namesake interview
 	const search = parseQuery(writing.title);
 	assert.equal(matchTitles([episode, writing], search)[0].url, writing.url);
 });
+
+test('stored titles expire and respect publication, metadata and URL boundaries', async (t) => {
+	const { saveArticles, readArticles } = await import('../src/lib/search-articles.ts');
+	let stored;
+	const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+	Object.defineProperty(globalThis, 'localStorage', {
+		configurable: true,
+		value: {
+			setItem: (_key, value) => {
+				stored = value;
+			},
+			getItem: () => stored
+		}
+	});
+	t.after(() => {
+		if (original) Object.defineProperty(globalThis, 'localStorage', original);
+		else delete globalThis.localStorage;
+	});
+	saveArticles(
+		[
+			{ ...writing, aliases: ['tiny'], snippet: 'hidden' },
+			talk,
+			{ ...writing, url: '//external.host/path' }
+		],
+		'v1'
+	);
+	assert.doesNotMatch(stored, /hidden|external|talk/);
+	const items = readArticles('v1');
+	assert.equal(items.length, 1);
+	assert.equal(matchTitles(items, parseQuery('tiny type:article tag:games'))[0].url, '/shorter');
+	assert.deepEqual(matchTitles(items, parseQuery('tiny type:talk')), []);
+	assert.deepEqual(readArticles('v2'), []);
+	const data = JSON.parse(stored);
+	stored = JSON.stringify({ ...data, at: Date.now() - 61000 });
+	assert.deepEqual(readArticles(''), []);
+	assert.equal(readArticles('v1').length, 1);
+	stored = JSON.stringify({ ...data, at: Date.now() - 3_601_000 });
+	assert.deepEqual(readArticles('v1'), []);
+	data.rows[0][0] = '//attacker.example';
+	stored = JSON.stringify(data);
+	assert.deepEqual(readArticles('v1'), []);
+	stored = 'not JSON';
+	assert.deepEqual(readArticles('v1'), []);
+});

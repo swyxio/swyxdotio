@@ -448,3 +448,51 @@ test('monitor counts actual cold instances independently of order and cache hit 
 	assert.ok(!('cold_coverage' in spoofed.properties));
 	assert.ok(!('catalog_source' in spoofed.properties));
 });
+
+test('first byte spans exclude prior fetches and only pass bounded timings', async () => {
+	const { networkPhases } = await import('../src/lib/search-timing.ts');
+	const e = {
+		name: 'https://swyx.io/api/search?q=secret',
+		initiatorType: 'fetch',
+		startTime: 12,
+		requestStart: 50,
+		responseStart: 181,
+		domainLookupStart: 12,
+		domainLookupEnd: 14,
+		connectStart: 14,
+		secureConnectionStart: 16,
+		connectEnd: 46,
+		serverTiming: [
+			{ name: 'generation', duration: 12 },
+			{ name: 'worker', duration: 98 },
+			{ name: 'private', duration: 5 }
+		]
+	};
+	assert.deepEqual(networkPhases(e, 30, 190), {});
+	assert.deepEqual(networkPhases(undefined, 10, 190), {});
+	const phases = networkPhases(e, 10, 190);
+	assert.deepEqual(phases, {
+		pre_request_ms: 38,
+		dns_ms: 2,
+		connect_ms: 32,
+		tls_ms: 30,
+		request_wait_ms: 131,
+		headers_delay_ms: 9,
+		worker_ms: 98,
+		generation_ms: 12
+	});
+	const { properties } = normalizeTiming({
+		surface: 'dialog',
+		status: 'ok',
+		name: 'other',
+		duration: 192,
+		count: 1,
+		phases: { ...phases, tls_ms: 1e6 }
+	});
+	assert.equal(properties.worker_ms, 98);
+	assert.equal(properties.tls_ms, undefined);
+	assert.deepEqual(
+		probeTimings(new Headers({ 'Server-Timing': 'generation;dur=0, worker;dur=120' })),
+		{ generation_ms: 0, worker_ms: 120 }
+	);
+});

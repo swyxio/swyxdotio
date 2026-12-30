@@ -8,6 +8,14 @@ const boundedMs = (ms) => Math.min(60000, Math.max(0, Math.round(ms)));
 // client property. Index time is a subset of search time, which may overlap AI.
 const phases = [
 	'dispatch_ms',
+	'pre_request_ms',
+	'dns_ms',
+	'connect_ms',
+	'tls_ms',
+	'request_wait_ms',
+	'headers_delay_ms',
+	'worker_ms',
+	'generation_ms',
 	'ttfb_ms',
 	'download_ms',
 	'render_ms',

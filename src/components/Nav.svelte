@@ -74,8 +74,8 @@
 				class="search-trigger"
 				aria-label="Search swyx.io"
 				aria-haspopup="dialog"
-				on:mouseenter={loadTitles}
-				on:focus={loadTitles}
+				on:mouseenter={() => loadTitles($page.data.searchGeneration)}
+				on:focus={() => loadTitles($page.data.searchGeneration)}
 				on:click={(event) => {
 					event.preventDefault();
 					onSearch();

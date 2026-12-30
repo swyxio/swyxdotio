@@ -11,6 +11,7 @@
 	import { localTitles, loadTitles, matchTitles, type SearchTitle } from '$lib/search-titles';
 	export let onClose: () => void;
 	export let openedAt: number;
+	export let generation = '';
 	let openMs: number | undefined;
 	let dialog: HTMLDialogElement;
 	let input: HTMLInputElement;
@@ -86,7 +87,7 @@
 				metric.headers();
 				if (!response.ok) throw new Error('Search unavailable');
 				const data = await response.json();
-				metric.downloaded();
+				metric.downloaded(response);
 				if (version !== revision) return;
 				// Add snippets without moving the first title or redirecting it to a section.
 				results = data.results;
@@ -175,7 +176,7 @@
 			dialog.close();
 	}
 	onMount(() => {
-		void loadTitles().then((items) => {
+		void loadTitles(generation).then((items) => {
 			titles = items;
 		});
 		dialog.showModal();
