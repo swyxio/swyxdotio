@@ -228,7 +228,9 @@
 	let logAnchor = 0;
 	let logWidth = 0;
 	let logHeight = 0;
-	let logResizing = false;
+	// A reader can scroll between a ResizeObserver callback and the next paint.
+	// Ignore only the offset the observer actually wrote.
+	let restoredLogTop = -1;
 	let logUserScrolling = false;
 	let logUserScrollTimer = 0;
 	$: readerStatus = presence.hidden
@@ -439,20 +441,26 @@
 	async function scrollLatest() {
 		followLogEnd = true;
 		await tick();
-		if (log) log.scrollTop = log.scrollHeight;
+		if (log) {
+			log.scrollTop = log.scrollHeight;
+			restoredLogTop = log.scrollTop;
+		}
 	}
 
 	function trackLogScroll() {
 		if (
 			!log ||
 			(!logUserScrolling &&
-				(logResizing || log.clientWidth !== logWidth || log.clientHeight !== logHeight))
+				((restoredLogTop >= 0 && Math.abs(log.scrollTop - restoredLogTop) < 1) ||
+					log.clientWidth !== logWidth ||
+					log.clientHeight !== logHeight))
 		)
 			return;
 		const maxScroll = log.scrollHeight - log.clientHeight;
 		if (maxScroll <= 2 && !followLogEnd) return;
 		followLogEnd = maxScroll - log.scrollTop <= 2;
 		if (!followLogEnd) logAnchor = log.scrollTop;
+		restoredLogTop = log.scrollTop;
 	}
 
 	function noteLogUserScroll() {
@@ -473,25 +481,33 @@
 	/** Keep the newest message in view when the window changes size, unless the reader scrolled up. */
 	/** @param {HTMLElement} node */
 	function keepLogPosition(node) {
-		let frame = 0;
 		logWidth = node.clientWidth;
 		logHeight = node.clientHeight;
 		const observer = new ResizeObserver(() => {
-			logResizing = true;
 			logWidth = node.clientWidth;
 			logHeight = node.clientHeight;
+			// Changing the viewport can dispatch resize before the previous
+			// scroll event. Preserve a reader who just went back to the start.
+			if (
+				!logUserScrolling &&
+				followLogEnd &&
+				restoredLogTop > 1 &&
+				node.scrollTop < 1 &&
+				node.scrollHeight > node.clientHeight + 2
+			) {
+				logAnchor = 0;
+				followLogEnd = false;
+			}
 			if (!logUserScrolling) node.scrollTop = followLogEnd ? node.scrollHeight : logAnchor;
-			cancelAnimationFrame(frame);
-			frame = requestAnimationFrame(() => (logResizing = false));
+			restoredLogTop = node.scrollTop;
 		});
 		observer.observe(node);
 		return {
 			destroy: () => {
 				observer.disconnect();
-				cancelAnimationFrame(frame);
 				window.clearTimeout(logUserScrollTimer);
 				logUserScrolling = false;
-				logResizing = false;
+				restoredLogTop = -1;
 			}
 		};
 	}

@@ -848,6 +848,11 @@ test('resizing keeps the latest chat visible without pulling a reader away from 
 	await expect.poll(() => log.evaluate((element) => element.scrollTop)).toBe(0);
 	await page.setViewportSize({ width: 1100, height: 850 });
 	await expect.poll(() => log.evaluate((element) => element.scrollTop)).toBe(0);
+	// A synchronous read can succeed before the observer restores the wrong end.
+	await page.evaluate(
+		() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+	);
+	await expect.poll(() => log.evaluate((element) => element.scrollTop)).toBe(0);
 });
 
 test('resizing past a fully visible log restores the older message position', async ({
